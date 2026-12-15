@@ -170,8 +170,15 @@ export function RoadWatchProvider({ children }) {
     const result = simulateEmergencyScenarioState(stateRef.current)
     stateRef.current = result.state
     setState(result.state)
-    const { state: _ignored, ...publicResult } = result
-    return publicResult
+    if (result.duplicate) {
+      return { duplicate: true, dispatch: result.dispatch }
+    }
+    return {
+      duplicate: false,
+      report: result.report,
+      incident: result.incident,
+      dispatch: result.dispatch,
+    }
   }, [])
 
   const resetDemoData = useCallback(() => {

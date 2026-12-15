@@ -1,13 +1,11 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import { useTheme } from '../../context/ThemeContext'
 import GlassPanel from '../ui/GlassPanel'
 import SectionHeader from '../ui/SectionHeader'
 import * as LucideIcons from 'lucide-react'
 import { getVisibleActivities } from '../../context/roadWatchLogic'
 
 export default function ActivityTimeline({ activities }) {
-  const { isDark } = useTheme()
   const visibleActivities = getVisibleActivities(activities)
 
   const severityColors = {
