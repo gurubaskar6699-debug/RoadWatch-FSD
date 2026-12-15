@@ -107,20 +107,33 @@ export default function RoadWatchAI() {
         linkedReportId = created.id
         aiText = `Vision Analysis Complete:\n• Detected: Alligator crack network (~12m span, avg depth 2.1 in)\n• Severity Rating: HIGH\n• Auto-Assigned Contractor: GreenPath Constructions\n• Logged Report ID: ${created.id}\n\nThis incident is now live on the Road Map and My Reports ledger.`
       } else if (
+        lowerText.includes('accident') ||
+        lowerText.includes('crash') ||
+        lowerText.includes('collision') ||
         lowerText.includes('pothole') ||
         lowerText.includes('report') ||
         lowerText.includes('waterlogging') ||
         lowerText.includes('breaker') ||
         lowerText.includes('log')
       ) {
-        const issueType = lowerText.includes('waterlogging')
-          ? 'Waterlogging'
-          : lowerText.includes('breaker')
-          ? 'Traffic Hazard'
-          : lowerText.includes('crack')
-          ? 'Surface Damage'
-          : 'Pothole Cluster'
-        const severity = lowerText.includes('severe') || lowerText.includes('critical') ? 'critical' : 'high'
+        const issueType =
+          lowerText.includes('accident') ||
+          lowerText.includes('crash') ||
+          lowerText.includes('collision')
+            ? 'Road Accident'
+            : lowerText.includes('waterlogging')
+            ? 'Waterlogging'
+            : lowerText.includes('breaker')
+            ? 'Traffic Hazard'
+            : lowerText.includes('crack')
+            ? 'Surface Damage'
+            : 'Pothole Cluster'
+        const severity =
+          issueType === 'Road Accident' ||
+          lowerText.includes('severe') ||
+          lowerText.includes('critical')
+            ? 'critical'
+            : 'high'
         const areaMatch = text.match(/(?:on|at|in|near)\s+([^.?!]+)/i)
         const area = areaMatch ? areaMatch[1].trim() : 'MG Road Junction (Sector 2)'
 

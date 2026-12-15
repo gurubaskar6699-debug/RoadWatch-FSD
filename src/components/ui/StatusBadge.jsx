@@ -6,6 +6,9 @@ export default function StatusBadge({ status, size = 'sm' }) {
 
   const config = {
     active: { label: 'Active', bg: 'rgba(59, 130, 246, 0.12)', color: '#3B82F6', dot: '#3B82F6' },
+    escalated: { label: 'SOS Escalated', bg: 'rgba(239, 68, 68, 0.15)', color: '#EF4444', dot: '#EF4444' },
+    dispatched: { label: 'Dispatched', bg: 'rgba(255, 122, 26, 0.14)', color: '#FF7A1A', dot: '#FF7A1A' },
+    resolved: { label: 'Resolved', bg: 'rgba(16, 185, 129, 0.12)', color: '#10B981', dot: '#10B981' },
     completed: { label: 'Completed', bg: 'rgba(16, 185, 129, 0.12)', color: '#10B981', dot: '#10B981' },
     delayed: { label: 'Delayed', bg: 'rgba(239, 68, 68, 0.12)', color: '#EF4444', dot: '#EF4444' },
     scheduled: { label: 'Scheduled', bg: 'rgba(251, 191, 36, 0.12)', color: '#FBBF24', dot: '#FBBF24' },

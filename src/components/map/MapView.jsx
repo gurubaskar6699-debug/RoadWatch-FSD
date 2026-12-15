@@ -44,7 +44,7 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
       }}
     >
       {/* Grid Overlay */}
-      <svg className="absolute inset-0 w-full h-full" style={{ opacity: 0.15 }}>
+      <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: 0.15 }}>
         {gridLines.map(i => (
           <React.Fragment key={i}>
             <line
@@ -64,7 +64,7 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
       </svg>
 
       {/* Simulated road network */}
-      <svg className="absolute inset-0 w-full h-full" style={{ opacity: 0.3 }}>
+      <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: 0.3 }}>
         <line x1="10%" y1="30%" x2="90%" y2="30%" stroke={isDark ? '#38BDF8' : '#2563EB'} strokeWidth="2" strokeDasharray="8 4" />
         <line x1="10%" y1="60%" x2="90%" y2="60%" stroke={isDark ? '#38BDF8' : '#2563EB'} strokeWidth="2" strokeDasharray="8 4" />
         <line x1="25%" y1="10%" x2="25%" y2="90%" stroke={isDark ? '#38BDF8' : '#2563EB'} strokeWidth="2" strokeDasharray="8 4" />
@@ -76,7 +76,7 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
       </svg>
 
       {/* Heatmap-style zones */}
-      <div className="absolute inset-0">
+      <div className="absolute inset-0 pointer-events-none">
         <div className="absolute rounded-full blur-3xl" style={{
           left: '20%', top: '25%', width: '120px', height: '120px',
           background: 'rgba(239, 68, 68, 0.15)',
@@ -102,56 +102,58 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
         const isSelected = selectedIncident?.id === incident.id
 
         return (
-          <motion.button
+          <div
             key={incident.id}
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ delay: i * 0.1, duration: 0.4, type: 'spring' }}
-            className="absolute z-10 group cursor-pointer"
-            style={{ left: pos.left, top: pos.top, transform: 'translate(-50%, -50%)' }}
-            onClick={() => onSelectIncident(incident)}
-            aria-label={`Incident: ${incident.title}`}
+            className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: pos.left, top: pos.top }}
           >
             {/* Pulse ring */}
             <motion.div
-              className="absolute inset-0 rounded-full"
+              className="absolute inset-0 rounded-full pointer-events-none"
               style={{ background: color, opacity: 0.2 }}
-              animate={{ scale: [1, 2.5], opacity: [0.3, 0] }}
+              animate={{ scale: [1, 2.2], opacity: [0.3, 0] }}
               transition={{ duration: 2, repeat: Infinity, ease: 'easeOut' }}
             />
-            {/* Marker */}
-            <div
-              className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${
-                isSelected ? 'ring-2 ring-white scale-125' : ''
-              }`}
-              style={{
-                background: color,
-                boxShadow: `0 0 20px ${color}60`,
-              }}
+            <button
+              type="button"
+              className="relative group cursor-pointer focus:outline-none"
+              onClick={() => onSelectIncident(incident)}
+              aria-label={`Incident: ${incident.title}`}
             >
-              <MapPin className="w-5 h-5 text-white" />
-            </div>
-            {/* Label on hover */}
-            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
-              <div className="px-3 py-1.5 rounded-lg text-xs font-medium"
+              {/* Marker */}
+              <div
+                className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${
+                  isSelected ? 'ring-2 ring-white scale-125' : ''
+                }`}
                 style={{
-                  background: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255,255,255,0.95)',
-                  color: 'var(--text-primary)',
-                  border: `1px solid ${isDark ? 'rgba(56, 189, 248, 0.15)' : 'rgba(0,0,0,0.08)'}`,
-                  boxShadow: 'var(--shadow-lg)',
+                  background: color,
+                  boxShadow: `0 0 20px ${color}60`,
                 }}
               >
-                {incident.title}
+                <MapPin className="w-5 h-5 text-white" />
               </div>
-            </div>
-          </motion.button>
+              {/* Label on hover */}
+              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-30">
+                <div className="px-3 py-1.5 rounded-lg text-xs font-medium"
+                  style={{
+                    background: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255,255,255,0.95)',
+                    color: 'var(--text-primary)',
+                    border: `1px solid ${isDark ? 'rgba(56, 189, 248, 0.15)' : 'rgba(0,0,0,0.08)'}`,
+                    boxShadow: 'var(--shadow-lg)',
+                  }}
+                >
+                  {incident.title}
+                </div>
+              </div>
+            </button>
+          </div>
         )
       })}
 
       {/* Map Controls Overlay */}
-      <div className="absolute top-4 left-4 flex flex-col gap-2 z-20">
+      <div className="absolute top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-2 z-20">
         <div
-          className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+          className="px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold flex items-center gap-1.5 sm:gap-2"
           style={{
             background: isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255,255,255,0.9)',
             backdropFilter: 'blur(12px)',
@@ -159,7 +161,7 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
             color: 'var(--text-primary)',
           }}
         >
-          <Navigation className="w-3.5 h-3.5" style={{ color: 'var(--accent-orange)' }} />
+          <Navigation className="w-3 h-3 sm:w-3.5 sm:h-3.5" style={{ color: 'var(--accent-orange)' }} />
           BENGALURU METRO AREA
         </div>
       </div>
@@ -184,9 +186,9 @@ export default function MapView({ incidents, selectedIncident, onSelectIncident 
       </div>
 
       {/* Live indicator */}
-      <div className="absolute top-4 right-4 z-20">
+      <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20">
         <div
-          className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2"
+          className="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center gap-1.5 sm:gap-2"
           style={{
             background: 'rgba(239, 68, 68, 0.15)',
             border: '1px solid rgba(239, 68, 68, 0.3)',
