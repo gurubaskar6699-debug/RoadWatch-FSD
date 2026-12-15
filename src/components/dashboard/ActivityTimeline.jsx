@@ -4,9 +4,11 @@ import { useTheme } from '../../context/ThemeContext'
 import GlassPanel from '../ui/GlassPanel'
 import SectionHeader from '../ui/SectionHeader'
 import * as LucideIcons from 'lucide-react'
+import { getVisibleActivities } from '../../context/roadWatchLogic'
 
 export default function ActivityTimeline({ activities }) {
   const { isDark } = useTheme()
+  const visibleActivities = getVisibleActivities(activities)
 
   const severityColors = {
     high: '#EF4444',
@@ -19,7 +21,7 @@ export default function ActivityTimeline({ activities }) {
     <GlassPanel>
       <SectionHeader title="Activity Timeline" subtitle="Smart-city activity feed" />
       <div className="space-y-1 max-h-[420px] overflow-y-auto pr-1">
-        {activities.map((activity, i) => {
+        {visibleActivities.map((activity, i) => {
           const Icon = LucideIcons[activity.icon] || LucideIcons.Activity
           const color = severityColors[activity.severity] || severityColors.info
 

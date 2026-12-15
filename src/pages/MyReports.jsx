@@ -38,8 +38,8 @@ export default function MyReports() {
   const reportsStats = useMemo(() => {
     const extraTotal = Math.max(0, reports.length - 5)
     const resolvedCount = reports.filter((r) => r.status === 'completed').length
-    const pendingCount = reports.filter((r) => r.status === 'active' || r.status === 'repair_in_progress').length
-    const delayedCount = reports.filter((r) => r.status === 'delayed').length
+    const pendingCount = reports.filter((r) => r.status === 'active' || r.status === 'repair_in_progress' || r.status === 'dispatched').length
+    const delayedCount = reports.filter((r) => r.status === 'delayed' || r.status === 'escalated').length
     return [
       { id: 'submitted', title: 'Total Submitted', value: 124 + extraTotal, change: 18, changeLabel: 'vs last month', icon: 'FileText', gradient: 'from-blue-500 to-indigo-500', status: 'info' },
       { id: 'resolved', title: 'Resolved Reports', value: 88 + resolvedCount, change: 24, changeLabel: 'vs last month', icon: 'CheckCircle2', gradient: 'from-emerald-500 to-green-500', status: 'success' },
@@ -180,6 +180,8 @@ export default function MyReports() {
                 >
                   <option value="all">All Status</option>
                   <option value="active">Active</option>
+                  <option value="escalated">SOS Escalated</option>
+                  <option value="dispatched">Dispatched</option>
                   <option value="repair_in_progress">Repairing</option>
                   <option value="completed">Completed</option>
                   <option value="delayed">Delayed</option>
@@ -265,6 +267,11 @@ export default function MyReports() {
                   </div>
                   <h3 className="text-sm font-bold mt-1.5 truncate" style={{ color: 'var(--text-primary)' }}>{selectedReport.area}</h3>
                   <p className="text-xs mt-1 text-secondary leading-normal">{selectedReport.description}</p>
+                  {selectedReport.sosDispatchId && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/25 text-[11px] font-semibold text-red-500">
+                      Linked SOS {selectedReport.sosDispatchId} • {selectedReport.sosStage || 'Active'}
+                    </div>
+                  )}
                 </div>
 
                 {/* Meta details */}
@@ -477,6 +484,7 @@ export default function MyReports() {
                     onChange={(e) => setNewForm({ ...newForm, issueType: e.target.value })}
                     className="bg-[var(--bg-main)] px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs text-primary"
                   >
+                    <option value="Road Accident">Road Accident</option>
                     <option value="Pothole Cluster">Pothole Cluster</option>
                     <option value="Surface Damage">Surface Damage</option>
                     <option value="Waterlogging">Waterlogging</option>

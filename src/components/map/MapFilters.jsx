@@ -17,6 +17,7 @@ const typeOptions = [
   { id: 'surface_damage', label: 'Surface Damage' },
   { id: 'waterlogging', label: 'Waterlogging' },
   { id: 'traffic_hazard', label: 'Traffic Hazard' },
+  { id: 'road_accident', label: 'Road Accident' },
 ]
 
 export default function MapFilters({ activeFilter, onFilterChange, activeType, onTypeChange }) {

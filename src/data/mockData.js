@@ -127,14 +127,14 @@ export const liveAlerts = [
 
 // ===== MAP DATA =====
 export const mapIncidents = [
-  { id: 1, lat: 12.9716, lng: 77.5946, type: 'pothole', severity: 'critical', title: 'Deep Pothole - MG Road', reportedAt: '2025-01-15 09:30', status: 'active', description: 'Large pothole causing vehicle damage. Depth: ~8 inches.', reporter: 'Citizen Report', repairTeam: 'Team Alpha', eta: '2 hours' },
-  { id: 2, lat: 12.9352, lng: 77.6245, type: 'surface_damage', severity: 'high', title: 'Road Surface Cracking - Koramangala', reportedAt: '2025-01-15 08:15', status: 'repair_in_progress', description: 'Multiple cracks spanning 50m stretch.', reporter: 'AI Detection', repairTeam: 'Team Beta', eta: '4 hours' },
-  { id: 3, lat: 12.9857, lng: 77.5478, type: 'waterlogging', severity: 'medium', title: 'Waterlogging - Rajajinagar', reportedAt: '2025-01-15 07:45', status: 'monitoring', description: 'Water accumulation after morning rain.', reporter: 'Sensor Network', repairTeam: 'Team Gamma', eta: '1 hour' },
-  { id: 4, lat: 12.9279, lng: 77.6271, type: 'pothole', severity: 'high', title: 'Multiple Potholes - HSR Layout', reportedAt: '2025-01-14 16:20', status: 'active', description: 'Cluster of 5 potholes on main road.', reporter: 'Citizen Report', repairTeam: 'Team Delta', eta: '3 hours' },
-  { id: 5, lat: 12.9698, lng: 77.7500, type: 'surface_damage', severity: 'critical', title: 'Road Collapse Risk - Whitefield', reportedAt: '2025-01-15 06:00', status: 'active', description: 'Underground pipe leak causing road subsidence.', reporter: 'Infrastructure Alert', repairTeam: 'Team Alpha', eta: '6 hours' },
-  { id: 6, lat: 12.9344, lng: 77.6101, type: 'traffic_hazard', severity: 'low', title: 'Speed Breaker Damage - BTM Layout', reportedAt: '2025-01-14 14:30', status: 'scheduled', description: 'Broken speed breaker needs replacement.', reporter: 'Patrol Unit', repairTeam: 'Team Epsilon', eta: '1 day' },
-  { id: 7, lat: 12.9082, lng: 77.6476, type: 'pothole', severity: 'medium', title: 'Pothole - Bannerghatta Road', reportedAt: '2025-01-15 10:00', status: 'repair_in_progress', description: 'Medium pothole near bus stop.', reporter: 'AI Detection', repairTeam: 'Team Beta', eta: '1.5 hours' },
-  { id: 8, lat: 12.9563, lng: 77.7015, type: 'waterlogging', severity: 'high', title: 'Severe Flooding - Marathahalli', reportedAt: '2025-01-15 07:00', status: 'active', description: 'Major water accumulation blocking traffic.', reporter: 'Sensor Network', repairTeam: 'Team Gamma', eta: '3 hours' }
+  { id: 1, linkedReportId: 'REP-2026-001', lat: 12.9716, lng: 77.5946, type: 'pothole', severity: 'critical', title: 'Deep Pothole - MG Road', area: 'MG Road, Near Metro Pillar 124', reportedAt: '2025-01-15 09:30', status: 'active', description: 'Large pothole causing vehicle damage. Depth: ~8 inches.', reporter: 'Citizen Report', repairTeam: 'Team Alpha', eta: '2 hours' },
+  { id: 2, linkedReportId: 'REP-2026-002', lat: 12.9352, lng: 77.6245, type: 'surface_damage', severity: 'high', title: 'Road Surface Cracking - Koramangala', area: 'Koramangala 4th Block, 8th Main', reportedAt: '2025-01-15 08:15', status: 'repair_in_progress', description: 'Multiple cracks spanning 50m stretch.', reporter: 'AI Detection', repairTeam: 'Team Beta', eta: '4 hours' },
+  { id: 3, linkedReportId: 'REP-2026-003', lat: 12.9857, lng: 77.5478, type: 'waterlogging', severity: 'medium', title: 'Waterlogging - Rajajinagar', area: 'Rajajinagar 3rd Stage, 12th Cross', reportedAt: '2025-01-15 07:45', status: 'monitoring', description: 'Water accumulation after morning rain.', reporter: 'Sensor Network', repairTeam: 'Team Gamma', eta: '1 hour' },
+  { id: 4, linkedReportId: 'REP-2026-005', lat: 12.9279, lng: 77.6271, type: 'pothole', severity: 'high', title: 'Multiple Potholes - HSR Layout', area: 'HSR Layout Sector 3, 27th Main', reportedAt: '2025-01-14 16:20', status: 'active', description: 'Cluster of 5 potholes on main road.', reporter: 'Citizen Report', repairTeam: 'Team Delta', eta: '3 hours' },
+  { id: 5, lat: 12.9698, lng: 77.7500, type: 'surface_damage', severity: 'critical', title: 'Road Collapse Risk - Whitefield', area: 'Whitefield Main Rd', reportedAt: '2025-01-15 06:00', status: 'active', description: 'Underground pipe leak causing road subsidence.', reporter: 'Infrastructure Alert', repairTeam: 'Team Alpha', eta: '6 hours' },
+  { id: 6, lat: 12.9344, lng: 77.6101, type: 'traffic_hazard', severity: 'low', title: 'Speed Breaker Damage - BTM Layout', area: 'BTM Layout', reportedAt: '2025-01-14 14:30', status: 'scheduled', description: 'Broken speed breaker needs replacement.', reporter: 'Patrol Unit', repairTeam: 'Team Epsilon', eta: '1 day' },
+  { id: 7, lat: 12.9082, lng: 77.6476, type: 'pothole', severity: 'medium', title: 'Pothole - Bannerghatta Road', area: 'Bannerghatta Road', reportedAt: '2025-01-15 10:00', status: 'repair_in_progress', description: 'Medium pothole near bus stop.', reporter: 'AI Detection', repairTeam: 'Team Beta', eta: '1.5 hours' },
+  { id: 8, linkedReportId: 'REP-2026-004', lat: 12.9563, lng: 77.7015, type: 'waterlogging', severity: 'high', title: 'Severe Flooding - Marathahalli', area: 'Marathahalli Bridge Underpass', reportedAt: '2025-01-15 07:00', status: 'active', description: 'Major water accumulation blocking traffic.', reporter: 'Sensor Network', repairTeam: 'Team Gamma', eta: '3 hours' }
 ]
 
 export const trafficDensity = [
@@ -237,6 +237,7 @@ export const realTimeAnomalies = [
 export const citizenReports = [
   {
     id: 'REP-2026-001',
+    linkedIncidentId: 1,
     area: 'MG Road, Near Metro Pillar 124',
     issueType: 'Pothole Cluster',
     severity: 'critical',
@@ -257,6 +258,7 @@ export const citizenReports = [
   },
   {
     id: 'REP-2026-002',
+    linkedIncidentId: 2,
     area: 'Koramangala 4th Block, 8th Main',
     issueType: 'Surface Damage',
     severity: 'medium',
@@ -276,6 +278,7 @@ export const citizenReports = [
   },
   {
     id: 'REP-2026-003',
+    linkedIncidentId: 3,
     area: 'Rajajinagar 3rd Stage, 12th Cross',
     issueType: 'Waterlogging',
     severity: 'high',
@@ -295,6 +298,7 @@ export const citizenReports = [
   },
   {
     id: 'REP-2026-004',
+    linkedIncidentId: 8,
     area: 'Marathahalli Bridge Underpass',
     issueType: 'Traffic Hazard',
     severity: 'critical',
@@ -314,6 +318,7 @@ export const citizenReports = [
   },
   {
     id: 'REP-2026-005',
+    linkedIncidentId: 4,
     area: 'HSR Layout Sector 3, 27th Main',
     issueType: 'Pothole Cluster',
     severity: 'high',
@@ -359,10 +364,10 @@ export const reportAreaDistribution = [
 
 // ===== ROADSOS EMERGENCY DATA =====
 export const emergencyQuickActions = [
-  { id: 'ambulance', label: 'Call Ambulance', description: 'Request immediate trauma dispatch', icon: 'PhoneCall', themeColor: '#EF4444', pulse: true, number: '108' },
-  { id: 'hospital', label: 'Find Nearby Hospital', description: 'Locate trauma care & check bed capacity', icon: 'ShieldAlert', themeColor: '#3B82F6', pulse: false },
-  { id: 'police', label: 'Contact Police Hub', description: 'Connect with nearest traffic safety command', icon: 'Shield', themeColor: '#FF7A1A', pulse: false, number: '100' },
-  { id: 'alert', label: 'Emergency Alert Broadcast', description: 'Broadcast alert to nearby active vehicles', icon: 'Radio', themeColor: '#FBBF24', pulse: true }
+  { id: 'ambulance', label: 'Call Ambulance', description: 'Simulate immediate trauma dispatch', icon: 'PhoneCall', themeColor: '#EF4444', pulse: true, number: '108 (Simulated)' },
+  { id: 'hospital', label: 'Find Nearby Hospital', description: 'Check simulated trauma care & bed capacity', icon: 'ShieldAlert', themeColor: '#3B82F6', pulse: false, number: 'Trauma Desk (Simulated)' },
+  { id: 'police', label: 'Contact Police Hub', description: 'Simulate traffic safety command coordination', icon: 'Shield', themeColor: '#FF7A1A', pulse: false, number: '100 (Simulated)' },
+  { id: 'alert', label: 'Emergency Alert Broadcast', description: 'Simulate corridor hazard broadcast', icon: 'Radio', themeColor: '#FBBF24', pulse: true, number: 'V2X Alert (Simulated)' }
 ]
 
 export const emergencyFacilities = [

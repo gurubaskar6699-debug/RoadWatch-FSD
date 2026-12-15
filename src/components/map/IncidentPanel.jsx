@@ -1,16 +1,37 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useTheme } from '../../context/ThemeContext'
 import StatusBadge from '../ui/StatusBadge'
 import {
-  X, MapPin, Clock, Users, Wrench, AlertTriangle, Navigation, CheckCircle2
+  X, MapPin, Clock, Users, Wrench, AlertTriangle, Navigation, CheckCircle2, FileText, Radio
 } from 'lucide-react'
 
-export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
+export default function IncidentPanel({ incident, onClose, onUpdateStatus, onEscalateToSos }) {
   const { isDark } = useTheme()
+  const navigate = useNavigate()
 
   if (!incident) return null
+
+  const handleEscalate = () => {
+    if (onEscalateToSos) {
+      onEscalateToSos(incident)
+    }
+    navigate('/roadsos', {
+      state: {
+        escalatedIncident: {
+          id: incident.id,
+          linkedReportId: incident.linkedReportId || null,
+          title: incident.title,
+          area: incident.area || incident.title,
+          lat: incident.lat,
+          lng: incident.lng,
+          severity: incident.severity,
+          type: incident.type,
+        },
+      },
+    })
+  }
 
   const severityColors = {
     critical: '#EF4444',
@@ -42,13 +63,16 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
       >
         {/* Header */}
         <div className="p-5 border-b" style={{ borderColor: 'var(--border-color)' }}>
-          <div className="flex items-start justify-between mb-3">
-            <StatusBadge status={incident.severity} size="md" />
+          <div className="flex items-start justify-between mb-3 gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={incident.severity} size="md" />
+              <StatusBadge status={incident.status} size="sm" />
+            </div>
             <motion.button
               whileHover={{ scale: 1.1 }}
               whileTap={{ scale: 0.9 }}
               onClick={onClose}
-              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
               style={{
                 background: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)',
                 color: 'var(--text-secondary)',
@@ -64,6 +88,14 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
             {incident.description}
           </p>
+          {incident.sosStage && (
+            <div className="mt-3 px-3 py-2 rounded-xl border border-red-500/25 bg-red-500/10 flex items-center gap-2">
+              <Radio className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+              <span className="text-xs font-semibold text-red-500">
+                SOS Stage: {incident.sosStage}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Details */}
@@ -73,6 +105,9 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
           <DetailRow icon={Users} label="Reporter" value={incident.reporter} color="#8B5CF6" isDark={isDark} />
           <DetailRow icon={Wrench} label="Repair Team" value={incident.repairTeam} color="#10B981" isDark={isDark} />
           <DetailRow icon={Navigation} label="ETA" value={incident.eta} color="#FBBF24" isDark={isDark} />
+          {incident.linkedReportId && (
+            <DetailRow icon={FileText} label="Linked Report" value={incident.linkedReportId} color="#38BDF8" isDark={isDark} />
+          )}
         </div>
 
         {/* Severity Meter */}
@@ -166,9 +201,10 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
               {incident.status === 'repair_in_progress' ? 'Mark Repair Completed' : 'Dispatch Repair Crew'}
             </button>
           )}
-          <Link
-            to="/roadsos"
-            className="w-full py-2 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-colors"
+          <button
+            type="button"
+            onClick={handleEscalate}
+            className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-colors cursor-pointer"
             style={{
               borderColor: 'rgba(239, 68, 68, 0.3)',
               background: 'rgba(239, 68, 68, 0.08)',
@@ -177,7 +213,7 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus }) {
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             Escalate to RoadSoS Dispatch
-          </Link>
+          </button>
         </div>
       </motion.div>
     </AnimatePresence>

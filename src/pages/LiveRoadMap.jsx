@@ -20,7 +20,7 @@ const ZONE_PRESETS = [
 
 export default function LiveRoadMap() {
   const { isDark } = useTheme()
-  const { incidents, addReport, updateIncidentStatus } = useRoadWatch()
+  const { incidents, addReport, updateIncidentStatus, escalateIncidentToSos } = useRoadWatch()
   const [selectedIncidentId, setSelectedIncidentId] = useState(null)
   const [severityFilter, setSeverityFilter] = useState('all')
   const [typeFilter, setTypeFilter] = useState('all')
@@ -49,7 +49,7 @@ export default function LiveRoadMap() {
   const stats = {
     total: filteredIncidents.length,
     critical: filteredIncidents.filter((i) => i.severity === 'critical').length,
-    active: filteredIncidents.filter((i) => i.status === 'active').length,
+    active: filteredIncidents.filter((i) => i.status === 'active' || i.status === 'escalated' || i.status === 'dispatched').length,
     repairing: filteredIncidents.filter((i) => i.status === 'repair_in_progress').length,
   }
 
@@ -160,11 +160,12 @@ export default function LiveRoadMap() {
 
         {selectedIncident && (
           <div className="lg:col-span-1">
-            <div className="glass-card overflow-hidden h-full" style={{ minHeight: '600px' }}>
+            <div className="glass-card no-hover-lift overflow-hidden h-full" style={{ minHeight: '600px' }}>
               <IncidentPanel
                 incident={selectedIncident}
                 onClose={() => setSelectedIncidentId(null)}
                 onUpdateStatus={updateIncidentStatus}
+                onEscalateToSos={escalateIncidentToSos}
               />
             </div>
           </div>
@@ -262,6 +263,7 @@ export default function LiveRoadMap() {
                     onChange={(e) => setFormState({ ...formState, issueType: e.target.value })}
                     className="bg-[var(--bg-main)] px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs text-primary"
                   >
+                    <option value="Road Accident">Road Accident</option>
                     <option value="Pothole Cluster">Pothole Cluster</option>
                     <option value="Surface Damage">Surface Damage</option>
                     <option value="Waterlogging">Waterlogging</option>

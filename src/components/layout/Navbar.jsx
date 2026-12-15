@@ -56,7 +56,7 @@ export default function Navbar() {
                   <Shield className="w-5 h-5 text-white" strokeWidth={2.5} />
                 </div>
               </div>
-              <div className="hidden sm:block">
+              <div className="hidden sm:block whitespace-nowrap">
                 <h1 className="text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                   RoadWatch<span style={{ color: 'var(--accent-orange)' }}>-FSD</span>
                 </h1>
@@ -67,13 +67,13 @@ export default function Navbar() {
             </NavLink>
 
             {/* Desktop Nav */}
-            <div className="hidden md:flex items-center gap-1">
+            <div className="hidden lg:flex items-center gap-1">
               {navItems.map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}
                   className={({ isActive }) =>
-                    `relative flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all duration-300 ${
+                    `relative flex items-center gap-1.5 xl:gap-2 px-2.5 xl:px-4 py-2 rounded-xl text-xs xl:text-sm font-medium whitespace-nowrap transition-all duration-300 ${
                       isActive
                         ? ''
                         : 'hover:bg-[var(--glow-color)]'
@@ -128,11 +128,11 @@ export default function Navbar() {
                 </AnimatePresence>
               </motion.button>
 
-              {/* Mobile Menu Button */}
+              {/* Mobile/Tablet Menu Button */}
               <motion.button
                 whileTap={{ scale: 0.95 }}
                 onClick={() => setMobileOpen(!mobileOpen)}
-                className="md:hidden w-10 h-10 rounded-xl flex items-center justify-center"
+                className="lg:hidden w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer"
                 style={{
                   background: isDark ? 'rgba(56, 189, 248, 0.1)' : 'rgba(37, 99, 235, 0.08)',
                   color: 'var(--text-primary)',
@@ -154,7 +154,7 @@ export default function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
             transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-            className="fixed inset-x-0 top-16 z-40 md:hidden p-4"
+            className="fixed inset-x-0 top-16 z-40 lg:hidden p-4"
             style={{
               background: isDark ? 'rgba(7, 17, 31, 0.98)' : 'rgba(244, 247, 251, 0.98)',
               backdropFilter: 'blur(20px)',
