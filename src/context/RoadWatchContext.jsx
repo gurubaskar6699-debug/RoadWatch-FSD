@@ -51,7 +51,7 @@ function nextShortToken() {
 function generateSequentialId(prefix, existingItems = []) {
   const year = new Date().getFullYear()
   const existingIds = new Set(existingItems.map((item) => String(item.id)))
-  const pattern = new RegExp(`^${prefix}-${year}-(\\d+)`)
+  const pattern = new RegExp(`^${prefix}-${year}-(\d+)`)
   let maxSeq = 0
   existingItems.forEach((item) => {
     const match = String(item.id).match(pattern)
@@ -904,11 +904,11 @@ export function RoadWatchProvider({ children }) {
     // unmarked genuine user activity/alerts are preserved.
     const isLegacyDemoActivity = (activity) =>
       activity.location === 'Silk Board Flyover Ramp (Simulated Demo Zone)' &&
-      (/^SOS-\\d{4}-\\d+\\s→\\s/.test(activity.event || '') ||
-        /^Demo Simulation Started \\(SOS-\\d{4}-\\d+\\)$/.test(activity.event || ''))
+      (/^SOS-\d{4}-\d+\s→\s/.test(activity.event || '') ||
+        /^Demo Simulation Started \(SOS-\d{4}-\d+\)$/.test(activity.event || ''))
 
     const isLegacyDemoAlert = (alert) =>
-      /SOS-\\d{4}-\\d+/.test(alert.message || '') &&
+      /SOS-\d{4}-\d+/.test(alert.message || '') &&
       (alert.message || '').includes('Simulated Collision & Road Blockage - Silk Board')
 
     const userActivities = activities.filter(
