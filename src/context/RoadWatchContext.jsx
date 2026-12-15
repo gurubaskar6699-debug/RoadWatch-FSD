@@ -51,7 +51,7 @@ function nextShortToken() {
 function generateSequentialId(prefix, existingItems = []) {
   const year = new Date().getFullYear()
   const existingIds = new Set(existingItems.map((item) => String(item.id)))
-  const pattern = new RegExp(`^${prefix}-${year}-(\d+)`)
+  const pattern = new RegExp(`^${prefix}-${year}-(\\d+)`)
   let maxSeq = 0
   existingItems.forEach((item) => {
     const match = String(item.id).match(pattern)
