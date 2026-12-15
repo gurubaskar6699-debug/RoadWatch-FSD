@@ -898,11 +898,30 @@ export function RoadWatchProvider({ children }) {
     const remainingDispatches = sosDispatches.filter(
       (d) => d.demoGenerated !== true
     )
+    // Backward compatibility: older demo runs were saved before the
+    // demoGenerated marker was added to every activity and alert.
+    // Match only the simulator's explicit Silk Board demo signature so
+    // unmarked genuine user activity/alerts are preserved.
+    const isLegacyDemoActivity = (activity) =>
+      activity.location === 'Silk Board Flyover Ramp (Simulated Demo Zone)' &&
+      (/^SOS-\\d{4}-\\d+\\s→\\s/.test(activity.event || '') ||
+        /^Demo Simulation Started \\(SOS-\\d{4}-\\d+\\)$/.test(activity.event || ''))
+
+    const isLegacyDemoAlert = (alert) =>
+      /SOS-\\d{4}-\\d+/.test(alert.message || '') &&
+      (alert.message || '').includes('Simulated Collision & Road Blockage - Silk Board')
+
     const userActivities = activities.filter(
-      (a) => !a.demoGenerated && !seedActivityIds.has(a.id)
+      (a) =>
+        !a.demoGenerated &&
+        !seedActivityIds.has(a.id) &&
+        !isLegacyDemoActivity(a)
     )
     const userAlerts = alerts.filter(
-      (a) => !a.demoGenerated && !seedAlertIds.has(a.id)
+      (a) =>
+        !a.demoGenerated &&
+        !seedAlertIds.has(a.id) &&
+        !isLegacyDemoAlert(a)
     )
 
     const nextReports = [...userReports, ...citizenReports]
