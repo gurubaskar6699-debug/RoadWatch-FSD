@@ -887,10 +887,10 @@ export function RoadWatchProvider({ children }) {
     )
     const userIncidentIds = new Set(userIncidents.map((i) => i.id))
 
+    // Preserve every genuine dispatch, including dispatches linked to seed incidents.
+    // Reset only records explicitly created by the demo simulator.
     const remainingDispatches = sosDispatches.filter(
-      (d) =>
-        !d.demoGenerated &&
-        (d.incidentId ? userIncidentIds.has(d.incidentId) : true)
+      (d) => d.demoGenerated !== true
     )
     const userActivities = activities.filter(
       (a) => !a.demoGenerated && !seedActivityIds.has(a.id)
