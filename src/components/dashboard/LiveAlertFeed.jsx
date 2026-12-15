@@ -4,9 +4,11 @@ import { useTheme } from '../../context/ThemeContext'
 import GlassPanel from '../ui/GlassPanel'
 import SectionHeader from '../ui/SectionHeader'
 import { AlertCircle, AlertTriangle, Info } from 'lucide-react'
+import { getVisibleAlerts } from '../../context/roadWatchLogic'
 
 export default function LiveAlertFeed({ alerts }) {
   const { isDark } = useTheme()
+  const visibleAlerts = getVisibleAlerts(alerts)
 
   const alertConfig = {
     critical: { icon: AlertCircle, color: '#EF4444', bg: 'rgba(239, 68, 68, 0.08)', border: 'rgba(239, 68, 68, 0.2)' },
@@ -27,7 +29,7 @@ export default function LiveAlertFeed({ alerts }) {
         }
       />
       <div className="space-y-3">
-        {alerts.map((alert, i) => {
+        {visibleAlerts.map((alert, i) => {
           const config = alertConfig[alert.type] || alertConfig.info
           const Icon = config.icon
 
