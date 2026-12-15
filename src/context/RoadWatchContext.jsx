@@ -373,6 +373,7 @@ export function RoadWatchProvider({ children }) {
       location: targetReport.area,
       severity: allDone ? 'success' : 'info',
       icon: allDone ? 'CheckCircle' : 'ClipboardCheck',
+      demoGenerated: targetReport.demoGenerated === true,
     }, stamp)
   }
 
@@ -451,6 +452,7 @@ export function RoadWatchProvider({ children }) {
       location: target.title,
       severity: nextStatus === 'completed' ? 'success' : 'info',
       icon: nextStatus === 'completed' ? 'CheckCircle' : 'Truck',
+      demoGenerated: target.demoGenerated === true,
     }, stamp)
   }
 
@@ -487,12 +489,14 @@ export function RoadWatchProvider({ children }) {
       location: target.area || target.title,
       severity: 'high',
       icon: 'AlertTriangle',
+      demoGenerated: target.demoGenerated === true,
     })
 
     appendAlert({
       type: 'critical',
       message: `ESCALATED TO ROADSOS: ${target.title} (${target.severity.toUpperCase()})`,
       priority: 1,
+      demoGenerated: target.demoGenerated === true,
     })
 
     return target
@@ -698,6 +702,7 @@ export function RoadWatchProvider({ children }) {
       location: targetDispatch.location,
       severity: isResolved ? 'success' : 'info',
       icon: isResolved ? 'CheckCircle' : 'Truck',
+      demoGenerated: targetDispatch.demoGenerated === true,
     }, stamp)
 
     if (isResolved) {
@@ -705,6 +710,7 @@ export function RoadWatchProvider({ children }) {
         type: 'info',
         message: `SOS Resolved (${dispatchId}): ${targetDispatch.incidentTitle} closed.`,
         priority: 3,
+        demoGenerated: targetDispatch.demoGenerated === true,
       }, stamp)
     }
 
