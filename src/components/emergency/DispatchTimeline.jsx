@@ -30,6 +30,7 @@ export default function DispatchTimeline({
     ? stages.indexOf(dispatch.current_stage)
     : -1
   const isResolved = dispatch?.current_stage === 'Resolved'
+  const isSimulatedIncident = Boolean(selectedIncident?.is_simulated)
   const nextStage =
     dispatch && currentStageIndex >= 0 && currentStageIndex < stages.length - 1
       ? stages[currentStageIndex + 1]
@@ -37,14 +38,14 @@ export default function DispatchTimeline({
 
   const handleConfirmDispatch = async (e) => {
     e.preventDefault()
-    if (!selectedIncident || !humanConfirmed) return
+    if (!selectedIncident?.id || !humanConfirmed) return
     const res = await onCreateDispatch({
       incident_id: selectedIncident.id,
       facility_id: selectedFacility?.id || null,
       human_confirmed: humanConfirmed,
       confirmed_by: confirmedBy.trim() || 'Human Operator Console',
       event_note: noteInput.trim() || null,
-      is_simulated: true,
+      is_simulated: isSimulatedIncident,
       estimated_distance_km: routeEstimate?.road_distance_km ?? null,
       estimated_duration_min: routeEstimate?.estimated_travel_minutes ?? null,
       route_source: routeEstimate?.route_status || 'manual_fallback',
@@ -56,7 +57,7 @@ export default function DispatchTimeline({
   }
 
   const handleAdvance = async () => {
-    if (!dispatch || isResolved) return
+    if (!dispatch?.id || isResolved) return
     const res = await onAdvanceStage(dispatch.id, {
       event_note: noteInput.trim() || null,
     })
@@ -82,9 +83,12 @@ export default function DispatchTimeline({
           <div className="flex items-center gap-2">
             <span
               className="text-[11px] font-bold px-2.5 py-1 rounded-full"
-              style={{ background: 'rgba(255, 122, 26, 0.15)', color: '#FF7A1A' }}
+              style={{
+                background: dispatch.is_simulated ? 'rgba(255, 122, 26, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                color: dispatch.is_simulated ? '#FF7A1A' : '#10B981',
+              }}
             >
-              {dispatch.is_simulated ? 'SIMULATED DISPATCH' : 'TRAINING RECORD'}
+              {dispatch.is_simulated ? 'SIMULATED DISPATCH' : 'GENUINE RECORD · PROTOTYPE'}
             </span>
             <span
               className="text-[11px] font-bold px-2.5 py-1 rounded-full"
@@ -163,7 +167,13 @@ export default function DispatchTimeline({
               className="mt-0.5"
             />
             <span>
-              I confirm human review of incident priority and facility routing, and understand this initiates a <strong>simulated coordination dispatch</strong> without contacting real ambulances or hospitals.
+              I confirm human review of incident priority and facility routing, and understand this initiates{' '}
+              {isSimulatedIncident ? (
+                <strong>a simulated coordination dispatch</strong>
+              ) : (
+                <strong>a genuine prototype coordination record</strong>
+              )}{' '}
+              without contacting real ambulances or hospitals.
             </span>
           </label>
 
@@ -174,7 +184,11 @@ export default function DispatchTimeline({
             style={{ background: 'linear-gradient(135deg, #2563EB, #10B981)' }}
           >
             <ShieldCheck size={15} />
-            {loading ? 'Creating Persistent Dispatch...' : 'Confirm & Initiate Simulated Dispatch'}
+            {loading
+              ? 'Creating Persistent Dispatch...'
+              : isSimulatedIncident
+              ? 'Confirm & Initiate Simulated Dispatch'
+              : 'Confirm & Initiate Dispatch Coordination'}
           </button>
         </form>
       ) : (

@@ -21,9 +21,11 @@ export default function IncidentPanel({ incident, onClose, onUpdateStatus, onEsc
       state: {
         escalatedIncident: {
           id: incident.id,
+          backendIncidentId: incident.backendIncidentId || null,
           linkedReportId: incident.linkedReportId || null,
           title: incident.title,
           area: incident.area || incident.title,
+          description: incident.description || '',
           lat: incident.lat,
           lng: incident.lng,
           severity: incident.severity,

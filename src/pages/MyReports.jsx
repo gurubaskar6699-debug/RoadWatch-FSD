@@ -25,6 +25,9 @@ export default function MyReports() {
   const { isDark } = useTheme()
   const { reports, incidents, sosDispatches, addReport, advanceReportStage } = useRoadWatch()
   const emergency = useEmergencyData()
+  const [submittingReport, setSubmittingReport] = useState(false)
+  const [reportNotice, setReportNotice] = useState(null)
+  const [modalError, setModalError] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [selectedReportId, setSelectedReportId] = useState(reports[0]?.id || '')
@@ -66,6 +69,22 @@ export default function MyReports() {
           (linkedIncident && String(d.incidentId) === String(linkedIncident.id))
       ) || null
     : null
+  const linkedBackendDispatch = selectedReport
+    ? emergency.dispatches.find(
+        (d) =>
+          (selectedReport.sosDispatchId && d.id === selectedReport.sosDispatchId) ||
+          String(d.incident_id) === String(selectedReport.backendIncidentId || selectedReport.linkedIncidentId || '') ||
+          (linkedIncident?.backendIncidentId && String(d.incident_id) === String(linkedIncident.backendIncidentId))
+      ) || null
+    : null
+  const resolvedDispatchId =
+    linkedBackendDispatch?.id || selectedReport?.sosDispatchId || linkedDispatch?.id || 'Not Dispatched'
+  const resolvedDispatchEvents =
+    linkedBackendDispatch?.events?.length > 0
+      ? linkedBackendDispatch.events
+      : selectedReport?.dispatchHistory?.length > 0
+      ? selectedReport.dispatchHistory
+      : linkedDispatch?.history || []
   const reportCoordinates = useMemo(() => {
     const lat = selectedReport?.lat ?? linkedIncident?.lat
     const lng = selectedReport?.lng ?? linkedIncident?.lng
@@ -118,26 +137,109 @@ export default function MyReports() {
     URL.revokeObjectURL(url)
   }
 
-  const handleCreateReport = (e) => {
+  const handleCreateReport = async (e) => {
     e.preventDefault()
-    if (!newForm.area.trim() || !newForm.description.trim()) return
-    const created = addReport({
-      area: newForm.area,
-      issueType: newForm.issueType,
-      severity: newForm.severity,
-      contractor: newForm.contractor,
-      description: newForm.description,
-      reporter: 'Citizen Portal',
-    })
-    setSelectedReportId(created.id)
-    setNewForm({
-      area: '',
-      issueType: 'Pothole Cluster',
-      severity: 'high',
-      contractor: contractors[0].name,
-      description: '',
-    })
-    setShowNewModal(false)
+    if (submittingReport) return
+    setModalError('')
+
+    const areaTrimmed = newForm.area.trim()
+    const descTrimmed = newForm.description.trim()
+    if (areaTrimmed.length < 2 || descTrimmed.length < 5) {
+      setModalError('Location (min 2 chars) and description (min 5 chars) are required.')
+      return
+    }
+
+    const severityToInjury = {
+      critical: 'severe',
+      high: 'moderate',
+      medium: 'minor',
+      low: 'none',
+    }
+    const issueToType = {
+      'Road Accident': 'collision',
+      'Pothole Cluster': 'road_debris',
+      'Surface Damage': 'road_debris',
+      Waterlogging: 'road_debris',
+      'Traffic Hazard': 'other',
+    }
+
+    setSubmittingReport(true)
+    try {
+      if (emergency.backendStatus === 'connected') {
+        const res = await emergency.submitBackendIncident({
+          incident_type: issueToType[newForm.issueType] || 'collision',
+          latitude: 12.9716,
+          longitude: 77.5946,
+          location_label: areaTrimmed,
+          description: descTrimmed,
+          reported_injury_severity: severityToInjury[newForm.severity] || 'unknown',
+          people_involved: 1,
+          road_blockage: 'partial_lane',
+          immediate_hazards: [],
+          is_simulated: false,
+          auto_assess_priority: true,
+        })
+
+        if (!res.ok && !res.isNetworkError) {
+          setModalError(res.error || 'Backend validation rejected report.')
+          return
+        }
+
+        if (res.ok && res.incident) {
+          const created = addReport({
+            area: areaTrimmed,
+            issueType: newForm.issueType,
+            severity: newForm.severity,
+            contractor: newForm.contractor,
+            description: descTrimmed,
+            reporter: 'Citizen Portal',
+            lat: res.incident.latitude,
+            lng: res.incident.longitude,
+            incidentId: res.incident.id,
+            backendIncidentId: res.incident.id,
+            backendPriority: res.incident.priority,
+          })
+          setSelectedReportId(created.id)
+          setReportNotice({
+            type: 'info',
+            text: `Report ${created.id} persisted to backend SQLite as ${res.incident.id} (Priority: ${res.incident.priority}).`,
+          })
+          setNewForm({
+            area: '',
+            issueType: 'Pothole Cluster',
+            severity: 'high',
+            contractor: contractors[0].name,
+            description: '',
+          })
+          setShowNewModal(false)
+          return
+        }
+      }
+
+      const created = addReport({
+        area: areaTrimmed,
+        issueType: newForm.issueType,
+        severity: newForm.severity,
+        contractor: newForm.contractor,
+        description: descTrimmed,
+        reporter: 'Citizen Portal',
+      })
+      setSelectedReportId(created.id)
+      setReportNotice({
+        type: 'warning',
+        text: `Backend offline — report ${created.id} saved in LocalStorage demonstration fallback only.`,
+      })
+      setNewForm({
+        area: '',
+        issueType: 'Pothole Cluster',
+        severity: 'high',
+        contractor: contractors[0].name,
+        description: '',
+      })
+      setShowNewModal(false)
+    } finally {
+      setSubmittingReport(false)
+    }
   }
 
   const hasPendingStages = selectedReport?.timeline?.some((t) => !t.completed)
@@ -178,6 +280,23 @@ export default function MyReports() {
           </button>
         </div>
       </div>
+
+      {/* Report Feedback Banner */}
+      {reportNotice && (
+        <div
+          className="mb-5 px-4 py-3 rounded-xl border text-xs flex items-center justify-between gap-3"
+          style={{
+            background: reportNotice.type === 'warning' ? 'rgba(251, 191, 36, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+            borderColor: reportNotice.type === 'warning' ? 'rgba(251, 191, 36, 0.35)' : 'rgba(16, 185, 129, 0.35)',
+            color: reportNotice.type === 'warning' ? '#D97706' : '#10B981',
+          }}
+        >
+          <span>{reportNotice.text}</span>
+          <button type="button" onClick={() => setReportNotice(null)} className="cursor-pointer" aria-label="Dismiss report notice">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Top row stats counters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 mb-8">
@@ -327,7 +446,7 @@ export default function MyReports() {
                   <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
                     <span className="text-[9px] block text-secondary font-semibold uppercase">Linked Dispatch ID</span>
                     <span className="font-bold font-mono text-xs mt-0.5 block truncate" style={{ color: 'var(--text-primary)' }}>
-                      {selectedReport.sosDispatchId || linkedDispatch?.id || 'Not Dispatched'}
+                      {resolvedDispatchId}
                     </span>
                   </div>
                   <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
@@ -338,25 +457,24 @@ export default function MyReports() {
                   </div>
                 </div>
 
-                {(linkedDispatch?.history?.length > 0 || emergency.dispatches.length > 0) && (
-                  <div className="bg-[var(--elevated-surface)] p-3 rounded-xl border border-[var(--border-color)] space-y-1.5">
+                {resolvedDispatchEvents.length > 0 && (
+                  <div className="bg-[var(--elevated-surface)] p-3 rounded-xl border border-[var(--border-color)] space-y-1.5 max-h-40 overflow-y-auto">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-blue-500 block">
-                      Dispatch History
+                      Dispatch History ({linkedBackendDispatch ? 'Backend SQLite' : 'Local / Synced'})
                     </span>
-                    {linkedDispatch?.history?.length > 0 ? (
-                      linkedDispatch.history.map((entry, hIdx) => (
-                        <div key={hIdx} className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                    {resolvedDispatchEvents.map((entry, hIdx) => (
+                      <div key={entry.id || hIdx} className="flex flex-col text-[11px] border-t border-[var(--border-color)] pt-1 first:border-t-0 first:pt-0">
+                        <div className="flex items-center justify-between" style={{ color: 'var(--text-primary)' }}>
                           <span className="font-semibold">{entry.stage}</span>
                           <span className="text-[10px] text-secondary">
                             {entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : 'Logged'}
                           </span>
                         </div>
-                      ))
-                    ) : (
-                      <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                        Backend SOS dispatches tracked: {emergency.dispatches.length} (open RoadSoS to view SQLite event logs).
+                        {(entry.event_note || entry.note) && (
+                          <span className="text-[10px] text-secondary">{entry.event_note || entry.note}</span>
+                        )}
                       </div>
-                    )}
+                    ))}
                   </div>
                 )}
 
@@ -602,6 +720,12 @@ export default function MyReports() {
                 />
               </div>
 
+              {modalError && (
+                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+                  {modalError}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -612,10 +736,11 @@ export default function MyReports() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5"
+                  disabled={submittingReport}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50"
                   style={{ background: 'linear-gradient(135deg, #FF6B00, #FF7A1A)' }}
                 >
-                  <Check className="w-4 h-4" /> Submit Report
+                  <Check className="w-4 h-4" /> {submittingReport ? 'Submitting...' : 'Submit Report'}
                 </button>
               </div>
             </motion.form>

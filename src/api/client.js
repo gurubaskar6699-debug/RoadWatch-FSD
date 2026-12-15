@@ -4,6 +4,9 @@ export const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
 ).replace(/\/+$/, '')
 
+export const FRIENDLY_OFFLINE_MESSAGE =
+  'Backend unavailable. RoadSOS is operating in local demo mode.'
+
 export class ApiError extends Error {
   constructor(message, { status = 0, detail = null, isNetworkError = false } = {}) {
     super(message)
@@ -31,10 +34,27 @@ export async function apiRequest(path, options = {}) {
       },
     })
 
+    if (response.status === 204) {
+      return null
+    }
+
     const contentType = response.headers.get('content-type') || ''
-    const payload = contentType.includes('application/json')
-      ? await response.json().catch(() => null)
-      : await response.text().catch(() => null)
+    let payload = null
+    if (contentType.includes('application/json')) {
+      try {
+        payload = await response.json()
+      } catch (parseError) {
+        if (response.ok) {
+          console.error('[RoadSOS API JSON Parse Error]', { url, status: response.status, parseError })
+          throw new ApiError('Invalid JSON response received from RoadSOS backend.', {
+            status: response.status,
+            detail: parseError?.message || null,
+          })
+        }
+      }
+    } else {
+      payload = await response.text().catch(() => null)
+    }
 
     if (!response.ok) {
       const detail =
@@ -53,15 +73,19 @@ export async function apiRequest(path, options = {}) {
       throw error
     }
     if (error?.name === 'AbortError') {
-      throw new ApiError('Backend request timed out.', {
+      console.error('[RoadSOS API Timeout]', { url, timeoutMs, error })
+      throw new ApiError(FRIENDLY_OFFLINE_MESSAGE, {
         status: 0,
+        detail: 'Backend request timed out.',
         isNetworkError: true,
       })
     }
-    throw new ApiError(
-      error?.message || 'Unable to reach RoadSOS FastAPI backend.',
-      { status: 0, isNetworkError: true }
-    )
+    console.error('[RoadSOS API Network Error]', { url, error })
+    throw new ApiError(FRIENDLY_OFFLINE_MESSAGE, {
+      status: 0,
+      detail: error?.message || null,
+      isNetworkError: true,
+    })
   } finally {
     clearTimeout(timer)
   }

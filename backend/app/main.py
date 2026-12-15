@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.routes import dispatch, facilities, incidents, triage
+from app.api.routes import demo, dispatch, facilities, incidents, triage
 from app.core.config import settings
 from app.database.connection import Base, SessionLocal, engine
 from app.services.facility_service import seed_facilities_if_empty
@@ -63,3 +63,4 @@ app.include_router(incidents.router)
 app.include_router(triage.router)
 app.include_router(facilities.router)
 app.include_router(dispatch.router)
+app.include_router(demo.router)

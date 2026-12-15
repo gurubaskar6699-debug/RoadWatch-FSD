@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -25,7 +27,15 @@ import {
   advanceSosStageState,
   simulateEmergencyScenarioState,
   resetDemoDataState,
+  syncBackendDispatchState,
 } from '../src/context/roadWatchLogic.js'
+import {
+  resolveSelectedIncident,
+  resolveActiveDispatch,
+  resolveTriageForSelectedIncident,
+  applyDispatchTransition,
+  applyIncidentStatusFromDispatch,
+} from '../src/hooks/emergencyState.js'
 
 function createBaseState(overrides = {}) {
   return {
@@ -612,5 +622,140 @@ describe('Incident ID normalization, edge cases, and helper parity', () => {
     assert.equal(closedDispatch.status, 'resolved')
     assert.equal(closedDispatch.incidentId, 1)
     assert.equal(closedDispatch.stageHistory[1].note, 'Closed via incident 1 completion.')
+  })
+})
+
+describe('RoadSOS P0 workflow & triage contract alignment', () => {
+  it('preserves provided backend incident ID without duplicates and syncs backend dispatch lifecycle & history', () => {
+    let state = createBaseState()
+    const created = createReportAndIncidentState(state, {
+      area: 'Silk Board Junction, Bengaluru',
+      issueType: 'Road Accident',
+      severity: 'critical',
+      description: 'Unified backend report test',
+      lat: 12.9177,
+      lng: 77.6238,
+      incidentId: 'INC-2026-UNIFIED',
+      backendIncidentId: 'INC-2026-UNIFIED',
+      backendPriority: 'CRITICAL',
+    })
+    state = created.state
+    assert.equal(created.report.linkedIncidentId, 'INC-2026-UNIFIED')
+    assert.equal(created.report.backendIncidentId, 'INC-2026-UNIFIED')
+    assert.equal(created.report.priority, 'CRITICAL')
+    assert.equal(state.incidents.some((i) => i.id === 'INC-2026-UNIFIED'), true)
+
+    state = syncBackendDispatchState(state, {
+      incidentId: 'INC-2026-UNIFIED',
+      dispatch: {
+        id: 'SOS-2026-009',
+        incident_id: 'INC-2026-UNIFIED',
+        current_stage: 'Resolved',
+        current_stage_index: 6,
+        status: 'resolved',
+        events: [
+          { id: 1, stage: 'SOS Triggered', event_note: 'Initiated', timestamp: '2026-01-01T00:00:00Z' },
+          { id: 2, stage: 'Resolved', event_note: 'Closed', timestamp: '2026-01-01T00:10:00Z' },
+        ],
+      },
+    })
+
+    const syncedInc = state.incidents.find((i) => i.id === 'INC-2026-UNIFIED')
+    const syncedRep = state.reports.find((r) => r.id === created.report.id)
+    assert.equal(syncedInc.sosDispatchId, 'SOS-2026-009')
+    assert.equal(syncedInc.status, 'resolved')
+    assert.equal(syncedRep.sosDispatchId, 'SOS-2026-009')
+    assert.equal(syncedRep.sosStage, 'Resolved')
+    assert.equal(syncedRep.status, 'completed')
+    assert.equal(syncedRep.dispatchHistory.length, 2)
+  })
+
+  it('uses canonical triage hazard IDs in AccidentReportForm without mismatched fire_or_smoke key', () => {
+    const formPath = fileURLToPath(
+      new URL('../src/components/emergency/AccidentReportForm.jsx', import.meta.url)
+    )
+    const formSource = fs.readFileSync(formPath, 'utf8')
+    const canonicalHazards = [
+      'trapped_occupants',
+      'fuel_leak',
+      'fire_smoke',
+      'downed_power_line',
+      'chemical_spill',
+      'poor_visibility',
+      'heavy_traffic_exposure',
+    ]
+    for (const key of canonicalHazards) {
+      assert.equal(formSource.includes(`id: '${key}'`), true, `Missing canonical hazard ${key}`)
+    }
+    assert.equal(formSource.includes("id: 'fire_or_smoke'"), false)
+  })
+})
+
+describe('RoadSOS Phase 2.1 emergencyState regression guards', () => {
+  it('handles Stage 2 transition cleanly even with null or stale entries in dispatch list', () => {
+    const dispatches = [
+      null,
+      { id: 'SOS-2026-001', incident_id: 'INC-1', current_stage: 'SOS Triggered', current_stage_index: 0, status: 'active' },
+      undefined,
+    ]
+    const stage2Payload = {
+      id: 'SOS-2026-001',
+      incident_id: 'INC-1',
+      current_stage: 'Triage',
+      current_stage_index: 1,
+      status: 'active',
+      events: [
+        { id: 1, stage: 'SOS Triggered' },
+        { id: 2, stage: 'Triage' },
+      ],
+    }
+
+    const updatedDispatches = applyDispatchTransition(dispatches, stage2Payload)
+    assert.equal(updatedDispatches.length, 1)
+    assert.equal(updatedDispatches[0].current_stage, 'Triage')
+
+    const updatedIncidents = applyIncidentStatusFromDispatch(
+      [null, { id: 'INC-1', status: 'triaged' }],
+      stage2Payload
+    )
+    assert.equal(updatedIncidents.length, 1)
+    assert.equal(updatedIncidents[0].status, 'escalated')
+  })
+
+  it('handles missing or null selected dispatch safely without throwing TypeError', () => {
+    assert.equal(resolveActiveDispatch(null, null), null)
+    assert.equal(resolveActiveDispatch([null, undefined], { id: 'INC-MISSING' }), null)
+    assert.deepEqual(
+      applyDispatchTransition([{ id: 'SOS-1', incident_id: 'INC-1' }], null),
+      [{ id: 'SOS-1', incident_id: 'INC-1' }]
+    )
+  })
+
+  it('updates triage result immediately on incident switch and clears missing assessment', () => {
+    const incSim = {
+      id: 'INC-SIM',
+      triage_assessment: { priority_level: 'CRITICAL', score: 83 },
+    }
+    const incReal = {
+      id: 'INC-REAL',
+      triage_assessment: { priority_level: 'HIGH', score: 52 },
+    }
+    const incUnassessed = {
+      id: 'INC-NONE',
+      triage_assessment: null,
+    }
+    const list = [incSim, incReal, incUnassessed]
+    const cache = { 'INC-SIM': incSim.triage_assessment }
+
+    const selSim = resolveSelectedIncident(list, 'INC-SIM')
+    assert.equal(resolveTriageForSelectedIncident(selSim, cache).score, 83)
+
+    // Switch immediately to INC-REAL -> must show 52, never stale 83
+    const selReal = resolveSelectedIncident(list, 'INC-REAL')
+    assert.equal(resolveTriageForSelectedIncident(selReal, cache).score, 52)
+
+    // Switch to incident with missing triage -> must return null, never stale 83
+    const selNone = resolveSelectedIncident(list, 'INC-NONE')
+    assert.equal(resolveTriageForSelectedIncident(selNone, cache), null)
   })
 })

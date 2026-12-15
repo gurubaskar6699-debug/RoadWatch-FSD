@@ -65,10 +65,15 @@ def create_dispatch(db: Session, payload: DispatchCreate) -> DispatchModel:
 
     dispatch_id = generate_dispatch_id(db)
     initial_stage = DISPATCH_STAGES[0]
+    derived_is_simulated = bool(incident.is_simulated)
     note = (
         payload.event_note.strip()
         if payload.event_note and payload.event_note.strip()
-        else f"Simulated dispatch initiated with human confirmation by {payload.confirmed_by}."
+        else (
+            f"Simulated dispatch initiated with human confirmation by {payload.confirmed_by}."
+            if derived_is_simulated
+            else f"Prototype dispatch coordination initiated with human confirmation by {payload.confirmed_by}."
+        )
     )
 
     dispatch = DispatchModel(
@@ -78,7 +83,7 @@ def create_dispatch(db: Session, payload: DispatchCreate) -> DispatchModel:
         current_stage=initial_stage,
         current_stage_index=0,
         status="active",
-        is_simulated=payload.is_simulated,
+        is_simulated=derived_is_simulated,
         human_confirmed=payload.human_confirmed,
         confirmed_by=payload.confirmed_by,
         estimated_distance_km=payload.estimated_distance_km,

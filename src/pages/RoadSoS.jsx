@@ -75,15 +75,17 @@ export default function RoadSoS() {
     simulateEmergencyScenario,
     resetDemoData,
     addReport,
+    syncBackendDispatch,
   } = useRoadWatch()
 
   const emergency = useEmergencyData()
   const [facilityFilter, setFacilityFilter] = useState('')
   const [backendFallbackNotice, setBackendFallbackNotice] = useState(null)
+  const [missingBackendIncident, setMissingBackendIncident] = useState(null)
 
   const selectedBackendFacility = useMemo(() => {
     const recs = emergency.nearbyData?.recommendations || []
-    return recs.find((r) => r.facility.id === emergency.selectedFacilityId)?.facility || recs[0]?.facility || null
+    return recs.find((r) => r?.facility?.id === emergency.selectedFacilityId)?.facility || recs[0]?.facility || null
   }, [emergency.nearbyData, emergency.selectedFacilityId])
 
   useEffect(() => {
@@ -123,8 +125,12 @@ export default function RoadSoS() {
         reporter: 'RoadSOS Accident Intake',
         lat: payload.latitude,
         lng: payload.longitude,
+        incidentId: res.incident.id,
+        backendIncidentId: res.incident.id,
+        backendPriority: res.incident.priority,
         demoGenerated: Boolean(payload.is_simulated),
       })
+      setMissingBackendIncident(null)
       showNotice(
         'info',
         `Backend-persisted incident ${res.incident.id} created (Priority: ${res.incident.priority}). Select a nearby care facility and review OSRM route below.`
@@ -148,7 +154,7 @@ export default function RoadSoS() {
         demoGenerated: Boolean(payload.is_simulated),
       })
       setBackendFallbackNotice(
-        `Backend request failed (${res.error}). Incident was NOT persisted to SQLite. Recorded locally as demonstration fallback (${createdLocal.id}).`
+        `Backend unavailable. RoadSOS is operating in local demo mode (${createdLocal.id} saved to LocalStorage; not persisted to SQLite).`
       )
     } else {
       setBackendFallbackNotice(`Backend validation error: ${res.error}`)
@@ -169,8 +175,85 @@ export default function RoadSoS() {
     if (syncedRouteKeyRef.current === location.key) return
     syncedRouteKeyRef.current = location.key
     selectSosIncident(escalatedFromRoute.id)
+
+    const backendTargetId = String(escalatedFromRoute.backendIncidentId || escalatedFromRoute.id)
+    emergency.lookupIncidentById(backendTargetId).then((res) => {
+      if (res.found && res.incident) {
+        setMissingBackendIncident(null)
+        if (!res.incident.priority || !res.incident.triage_assessment) {
+          emergency.assessIncidentPriority(res.incident.id)
+        }
+        showNotice(
+          'info',
+          `Loaded escalated backend incident ${res.incident.id} — priority, nearby facilities, and OSRM route synchronized.`
+        )
+      } else if (res.status === 404) {
+        setMissingBackendIncident(escalatedFromRoute)
+      } else if (res.isNetworkError) {
+        setBackendFallbackNotice(
+          `Backend offline while escalating incident ${escalatedFromRoute.id}: using LocalStorage workflow fallback.`
+        )
+      }
+    })
+
     navigate(location.pathname, { replace: true, state: null })
-  }, [escalatedFromRoute?.id, location.key, location.pathname, selectSosIncident, navigate])
+  }, [escalatedFromRoute?.id, location.key, location.pathname, selectSosIncident, navigate, emergency.lookupIncidentById, emergency.assessIncidentPriority])
+
+  const handlePersistEscalatedIncident = async () => {
+    if (!missingBackendIncident) return
+    const severityMap = {
+      critical: 'severe',
+      high: 'moderate',
+      medium: 'minor',
+      low: 'none',
+    }
+    const typeMap = {
+      road_accident: 'collision',
+      traffic_hazard: 'road_debris',
+    }
+    const res = await emergency.submitBackendIncident({
+      id: String(missingBackendIncident.id),
+      incident_type: typeMap[missingBackendIncident.type] || 'collision',
+      latitude: Number(missingBackendIncident.lat) || 12.9716,
+      longitude: Number(missingBackendIncident.lng) || 77.5946,
+      location_label: missingBackendIncident.area || missingBackendIncident.title || 'Escalated Incident',
+      description:
+        (missingBackendIncident.description && missingBackendIncident.description.trim().length >= 5
+          ? missingBackendIncident.description
+          : `${missingBackendIncident.title || 'Escalated road incident'} from Live Road Map`),
+      reported_injury_severity: severityMap[missingBackendIncident.severity] || 'unknown',
+      people_involved: 1,
+      road_blockage: 'partial_lane',
+      immediate_hazards: [],
+      is_simulated: false,
+      auto_assess_priority: true,
+    })
+    if (res.ok) {
+      setMissingBackendIncident(null)
+      showNotice(
+        'info',
+        `Persisted incident ${res.incident.id} to SQLite preserving original ID, assessed priority (${res.incident.priority}), and loaded nearby facilities.`
+      )
+    } else {
+      setBackendFallbackNotice(`Unable to persist escalated incident: ${res.error}`)
+    }
+  }
+
+  const handleCreateBackendDispatch = async (payload) => {
+    const res = await emergency.createBackendDispatch(payload)
+    if (res?.ok && res?.dispatch?.id) {
+      syncBackendDispatch({ incidentId: res.dispatch.incident_id, dispatch: res.dispatch })
+    }
+    return res
+  }
+
+  const handleAdvanceBackendDispatch = async (dispatchId, payload) => {
+    const res = await emergency.advanceBackendDispatch(dispatchId, payload)
+    if (res?.ok && res?.dispatch?.id) {
+      syncBackendDispatch({ incidentId: res.dispatch.incident_id, dispatch: res.dispatch })
+    }
+    return res
+  }
 
   const activeIncident = useMemo(() => {
     if (activeSosIncidentId !== null && activeSosIncidentId !== undefined) {
@@ -276,12 +359,22 @@ export default function RoadSoS() {
     }
   }
 
-  const handleConfirmReset = () => {
+  const handleConfirmReset = async () => {
     resetDemoData()
+    setMissingBackendIncident(null)
+    let backendNote = 'Backend SQLite offline — LocalStorage demo records reset only.'
+    if (emergency.backendStatus === 'connected') {
+      const res = await emergency.resetDemoRecords()
+      if (res.ok && res.summary) {
+        backendNote = `Backend SQLite deleted ${res.summary.deleted_simulated_incidents} simulated incident(s), ${res.summary.deleted_simulated_dispatches} simulated dispatch(es), and preserved ${res.summary.preserved_incidents} genuine incident(s).`
+      } else {
+        backendNote = `Backend reset error: ${res.error}`
+      }
+    }
     setShowResetConfirm(false)
     showNotice(
       'info',
-      'Demo simulator records and baseline seed items were reset. Your user-created reports and incidents remain preserved.'
+      `Local demo simulator records reset (user records preserved). ${backendNote}`
     )
   }
 
@@ -474,6 +567,43 @@ export default function RoadSoS() {
           </div>
         )}
 
+        {missingBackendIncident && (
+          <div
+            className="px-4 py-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3"
+            style={{
+              background: 'rgba(251, 191, 36, 0.1)',
+              borderColor: 'rgba(251, 191, 36, 0.35)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div>
+              <strong className="text-amber-500">Local-Only Escalated Incident (#{String(missingBackendIncident.id)}):</strong>{' '}
+              &ldquo;{missingBackendIncident.title}&rdquo; was not found in SQLite backend storage (no duplicate created automatically).
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePersistEscalatedIncident}
+                disabled={emergency.loading.incidentSubmit}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                style={{ background: 'linear-gradient(135deg, #2563EB, #10B981)' }}
+              >
+                {emergency.loading.incidentSubmit
+                  ? 'Persisting...'
+                  : `Persist Original ID (${String(missingBackendIncident.id)}) to SQLite`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMissingBackendIncident(null)}
+                className="text-secondary hover:text-primary cursor-pointer"
+                aria-label="Dismiss missing backend notice"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+
         <AccidentReportForm
           onSubmit={handleBackendAccidentSubmit}
           submitting={emergency.loading.incidentSubmit}
@@ -521,8 +651,8 @@ export default function RoadSoS() {
               selectedFacility={selectedBackendFacility}
               routeEstimate={emergency.routeEstimate}
               loading={emergency.loading.dispatchCreate || emergency.loading.dispatchAdvance}
-              onCreateDispatch={emergency.createBackendDispatch}
-              onAdvanceStage={emergency.advanceBackendDispatch}
+              onCreateDispatch={handleCreateBackendDispatch}
+              onAdvanceStage={handleAdvanceBackendDispatch}
               stages={DISPATCH_STAGES}
             />
           </div>

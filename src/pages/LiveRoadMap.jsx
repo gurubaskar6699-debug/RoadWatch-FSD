@@ -49,6 +49,9 @@ export default function LiveRoadMap() {
   )
 
   const emergency = useEmergencyData()
+  const [submittingIncident, setSubmittingIncident] = useState(false)
+  const [modalError, setModalError] = useState('')
+  const [mapNotice, setMapNotice] = useState(null)
 
   const activeMapFocusIncident = useMemo(() => {
     if (selectedIncident) return selectedIncident
@@ -100,22 +103,101 @@ export default function LiveRoadMap() {
     repairing: filteredIncidents.filter((i) => i.status === 'repair_in_progress').length,
   }
 
-  const handleSubmitIncident = (e) => {
+  const handleSubmitIncident = async (e) => {
     e.preventDefault()
-    if (!formState.area.trim() || !formState.description.trim()) return
+    if (submittingIncident) return
+    setModalError('')
+
+    const desc = formState.description.trim()
+    if (!formState.area.trim() || desc.length < 5) {
+      setModalError('Please enter at least 5 characters describing the road incident.')
+      return
+    }
+
     const preset = ZONE_PRESETS.find((z) => z.name === formState.area)
-    addReport({
-      area: formState.area,
-      issueType: formState.issueType,
-      severity: formState.severity,
-      description: formState.description,
-      contractor: formState.contractor,
-      reporter: 'Live Map Command',
-      lat: preset?.lat,
-      lng: preset?.lng,
-    })
-    setFormState((prev) => ({ ...prev, description: '' }))
-    setShowModal(false)
+    const lat = preset?.lat ?? 12.9716
+    const lng = preset?.lng ?? 77.5946
+    const severityToInjury = {
+      critical: 'severe',
+      high: 'moderate',
+      medium: 'minor',
+      low: 'none',
+    }
+    const issueToBackendType = {
+      'Road Accident': 'collision',
+      'Pothole Cluster': 'road_debris',
+      'Surface Damage': 'road_debris',
+      Waterlogging: 'road_debris',
+      'Traffic Hazard': 'other',
+    }
+
+    setSubmittingIncident(true)
+    try {
+      if (emergency.backendStatus === 'connected') {
+        const res = await emergency.submitBackendIncident({
+          incident_type: issueToBackendType[formState.issueType] || 'collision',
+          latitude: lat,
+          longitude: lng,
+          location_label: formState.area,
+          description: desc,
+          reported_injury_severity: severityToInjury[formState.severity] || 'unknown',
+          people_involved: 1,
+          road_blockage: 'partial_lane',
+          immediate_hazards: [],
+          is_simulated: false,
+          auto_assess_priority: true,
+        })
+
+        if (!res.ok && !res.isNetworkError) {
+          setModalError(res.error || 'Backend validation rejected incident.')
+          return
+        }
+
+        if (res.ok && res.incident) {
+          const rep = addReport({
+            area: formState.area,
+            issueType: formState.issueType,
+            severity: formState.severity,
+            description: desc,
+            contractor: formState.contractor,
+            reporter: 'Live Map Command',
+            lat,
+            lng,
+            incidentId: res.incident.id,
+            backendIncidentId: res.incident.id,
+            backendPriority: res.incident.priority,
+          })
+          setSelectedIncidentId(rep.linkedIncidentId)
+          setMapNotice({
+            type: 'info',
+            text: `Persisted incident ${res.incident.id} to backend SQLite (Priority: ${res.incident.priority}) and synced report ${rep.id}.`,
+          })
+          setFormState((prev) => ({ ...prev, description: '' }))
+          setShowModal(false)
+          return
+        }
+      }
+
+      const rep = addReport({
+        area: formState.area,
+        issueType: formState.issueType,
+        severity: formState.severity,
+        description: desc,
+        contractor: formState.contractor,
+        reporter: 'Live Map Command',
+        lat,
+        lng,
+      })
+      setSelectedIncidentId(rep.linkedIncidentId)
+      setMapNotice({
+        type: 'warning',
+        text: `Backend offline — incident ${rep.linkedIncidentId} recorded in LocalStorage demonstration fallback only.`,
+      })
+      setFormState((prev) => ({ ...prev, description: '' }))
+      setShowModal(false)
+    } finally {
+      setSubmittingIncident(false)
+    }
   }
 
   return (
@@ -155,6 +237,23 @@ export default function LiveRoadMap() {
           Report Road Incident
         </button>
       </div>
+
+      {/* Map Feedback Notice */}
+      {mapNotice && (
+        <div
+          className="mb-4 px-4 py-3 rounded-xl border text-xs flex items-center justify-between gap-3"
+          style={{
+            background: mapNotice.type === 'warning' ? 'rgba(251, 191, 36, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+            borderColor: mapNotice.type === 'warning' ? 'rgba(251, 191, 36, 0.35)' : 'rgba(16, 185, 129, 0.35)',
+            color: mapNotice.type === 'warning' ? '#D97706' : '#10B981',
+          }}
+        >
+          <span>{mapNotice.text}</span>
+          <button type="button" onClick={() => setMapNotice(null)} className="cursor-pointer" aria-label="Dismiss map notice">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Quick Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
@@ -400,6 +499,12 @@ export default function LiveRoadMap() {
                 />
               </div>
 
+              {modalError && (
+                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+                  {modalError}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -410,10 +515,11 @@ export default function LiveRoadMap() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5"
+                  disabled={submittingIncident}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50"
                   style={{ background: 'linear-gradient(135deg, #FF6B00, #FF7A1A)' }}
                 >
-                  <Check className="w-4 h-4" /> Pin to Map & Log Report
+                  <Check className="w-4 h-4" /> {submittingIncident ? 'Saving...' : 'Pin to Map & Log Report'}
                 </button>
               </div>
             </motion.form>

@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, checkBackendHealth } from '../api/client'
+import { ApiError, FRIENDLY_OFFLINE_MESSAGE, checkBackendHealth } from '../api/client'
 import * as incidentsApi from '../api/incidents'
 import * as facilitiesApi from '../api/facilities'
 import * as dispatchApi from '../api/dispatch'
+import {
+  applyDispatchTransition,
+  applyIncidentStatusFromDispatch,
+  resolveActiveDispatch,
+  resolveSelectedIncident,
+  resolveTriageForSelectedIncident,
+  sanitizeEntityList,
+} from './emergencyState'
 
 /**
  * Coordinates communication with the RoadSOS FastAPI backend while preserving
@@ -17,7 +25,7 @@ export function useEmergencyData() {
   const [incidents, setIncidents] = useState([])
   const [dispatches, setDispatches] = useState([])
   const [selectedIncidentId, setSelectedIncidentId] = useState(null)
-  const [triageResult, setTriageResult] = useState(null)
+  const [triageByIncidentId, setTriageByIncidentId] = useState({})
 
   const [nearbyData, setNearbyData] = useState(null)
   const [selectedFacilityId, setSelectedFacilityId] = useState(null)
@@ -33,6 +41,7 @@ export function useEmergencyData() {
     dispatchCreate: false,
     dispatchAdvance: false,
     history: false,
+    demoReset: false,
   })
 
   const setFlag = (key, value) => {
@@ -53,18 +62,18 @@ export function useEmergencyData() {
         incidentsApi.listIncidents(),
         dispatchApi.listDispatches(),
       ])
-      setIncidents(Array.isArray(incList) ? incList : [])
-      setDispatches(Array.isArray(dispList) ? dispList : [])
-      return { ok: true, incidents: incList, dispatches: dispList }
+      const safeIncidents = sanitizeEntityList(incList)
+      const safeDispatches = sanitizeEntityList(dispList)
+      setIncidents(safeIncidents)
+      setDispatches(safeDispatches)
+      return { ok: true, incidents: safeIncidents, dispatches: safeDispatches }
     } catch (error) {
       const message =
-        error instanceof ApiError
-          ? error.message
-          : 'Unable to reach RoadSOS FastAPI backend.'
+        error instanceof ApiError ? error.message : FRIENDLY_OFFLINE_MESSAGE
       setBackendStatus('offline')
       setHealthInfo(null)
       setBackendError(message)
-      return { ok: false, error: message }
+      return { ok: false, error: message, isNetworkError: Boolean(error?.isNetworkError) }
     } finally {
       setFlag('sync', false)
     }
@@ -74,16 +83,98 @@ export function useEmergencyData() {
     syncBackend()
   }, [syncBackend])
 
+  const lookupIncidentById = useCallback(async (incidentId) => {
+    if (!incidentId && incidentId !== 0) {
+      return { found: false, status: 400, error: 'Incident ID is required.' }
+    }
+    const targetId = String(incidentId).trim()
+    setFlag('sync', true)
+    try {
+      const fetched = await incidentsApi.getIncident(targetId)
+      if (!fetched || fetched.id == null) {
+        return { found: false, status: 500, error: 'Invalid incident payload returned.' }
+      }
+      setIncidents((prev) => [
+        fetched,
+        ...sanitizeEntityList(prev).filter((item) => item.id !== fetched.id),
+      ])
+      setSelectedIncidentId(fetched.id)
+      setTriageByIncidentId((prev) => ({
+        ...prev,
+        [fetched.id]: fetched.triage_assessment || null,
+      }))
+      setBackendStatus('connected')
+      setBackendError(null)
+      return { found: true, incident: fetched }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        setBackendStatus('connected')
+        return { found: false, status: 404, error: error.message }
+      }
+      const message = error instanceof ApiError ? error.message : FRIENDLY_OFFLINE_MESSAGE
+      if (error?.isNetworkError) {
+        setBackendStatus('offline')
+      }
+      return { found: false, isNetworkError: Boolean(error?.isNetworkError), error: message }
+    } finally {
+      setFlag('sync', false)
+    }
+  }, [])
+
+  const resetDemoRecords = useCallback(async () => {
+    setFlag('demoReset', true)
+    setBackendError(null)
+    try {
+      const summary = await dispatchApi.resetBackendDemoData(true)
+      const [incList, dispList] = await Promise.all([
+        incidentsApi.listIncidents(),
+        dispatchApi.listDispatches(),
+      ])
+      const nextIncidents = sanitizeEntityList(incList)
+      const nextDispatches = sanitizeEntityList(dispList)
+      setIncidents(nextIncidents)
+      setDispatches(nextDispatches)
+      setSelectedIncidentId((prev) =>
+        prev && nextIncidents.some((item) => item.id === prev) ? prev : nextIncidents[0]?.id || null
+      )
+      setTriageByIncidentId((prev) => {
+        const nextMap = {}
+        for (const inc of nextIncidents) {
+          nextMap[inc.id] = prev[inc.id] || inc.triage_assessment || null
+        }
+        return nextMap
+      })
+      setBackendStatus('connected')
+      return { ok: true, summary }
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : 'Backend demo reset failed.'
+      if (error?.isNetworkError) {
+        setBackendStatus('offline')
+      }
+      setBackendError(message)
+      return { ok: false, error: message, isNetworkError: Boolean(error?.isNetworkError) }
+    } finally {
+      setFlag('demoReset', false)
+    }
+  }, [])
+
   const submitBackendIncident = useCallback(async (payload) => {
     setFlag('incidentSubmit', true)
     setBackendError(null)
     try {
       const created = await incidentsApi.createIncident(payload)
-      setIncidents((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
-      setSelectedIncidentId(created.id)
-      if (created.triage_assessment) {
-        setTriageResult(created.triage_assessment)
+      if (!created || created.id == null) {
+        throw new ApiError('Backend returned an invalid incident payload.')
       }
+      setIncidents((prev) => [
+        created,
+        ...sanitizeEntityList(prev).filter((item) => item.id !== created.id),
+      ])
+      setSelectedIncidentId(created.id)
+      setTriageByIncidentId((prev) => ({
+        ...prev,
+        [created.id]: created.triage_assessment || null,
+      }))
       setBackendStatus('connected')
       return { ok: true, incident: created, source: 'backend' }
     } catch (error) {
@@ -108,9 +199,12 @@ export function useEmergencyData() {
     setBackendError(null)
     try {
       const result = await incidentsApi.runTriage(incidentId)
-      setTriageResult(result)
+      if (!result || !result.priority_level) {
+        throw new ApiError('Backend returned an invalid triage response.')
+      }
+      setTriageByIncidentId((prev) => ({ ...prev, [incidentId]: result }))
       setIncidents((prev) =>
-        prev.map((item) =>
+        sanitizeEntityList(prev).map((item) =>
           item.id === incidentId
             ? { ...item, priority: result.priority_level, triage_assessment: result }
             : item
@@ -137,7 +231,7 @@ export function useEmergencyData() {
       setNearbyData(data)
       const firstId = data?.recommendations?.[0]?.facility?.id || null
       setSelectedFacilityId((prev) =>
-        data?.recommendations?.some((rec) => rec.facility.id === prev) ? prev : firstId
+        data?.recommendations?.some((rec) => rec?.facility?.id === prev) ? prev : firstId
       )
       return { ok: true, data }
     } catch (error) {
@@ -173,13 +267,15 @@ export function useEmergencyData() {
     setBackendError(null)
     try {
       const created = await dispatchApi.createDispatch(payload)
-      setDispatches((prev) => [created, ...prev.filter((d) => d.id !== created.id)])
-      setDispatchHistory(created.events || [])
-      setIncidents((prev) =>
-        prev.map((inc) =>
-          inc.id === created.incident_id ? { ...inc, status: 'dispatched' } : inc
-        )
-      )
+      if (!created || created.id == null) {
+        throw new ApiError('Backend returned an invalid dispatch payload.')
+      }
+      setDispatches((prev) => [
+        created,
+        ...sanitizeEntityList(prev).filter((d) => d.id !== created.id),
+      ])
+      setDispatchHistory(Array.isArray(created.events) ? created.events : [])
+      setIncidents((prev) => applyIncidentStatusFromDispatch(prev, created))
       return { ok: true, dispatch: created }
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Failed to create dispatch.'
@@ -191,21 +287,19 @@ export function useEmergencyData() {
   }, [])
 
   const advanceBackendDispatch = useCallback(async (dispatchId, payload = {}) => {
+    if (!dispatchId) {
+      return { ok: false, error: 'Dispatch ID is required to advance stage.' }
+    }
     setFlag('dispatchAdvance', true)
     setBackendError(null)
     try {
       const updated = await dispatchApi.advanceDispatchStage(dispatchId, payload)
-      setDispatches((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
-      )
-      setDispatchHistory(updated.events || [])
-      if (updated.current_stage === 'Resolved') {
-        setIncidents((prev) =>
-          prev.map((inc) =>
-            inc.id === updated.incident_id ? { ...inc, status: 'resolved' } : inc
-          )
-        )
+      if (!updated || updated.id == null) {
+        throw new ApiError('Backend returned an invalid dispatch update payload.')
       }
+      setDispatches((prev) => applyDispatchTransition(prev, updated))
+      setDispatchHistory(Array.isArray(updated.events) ? updated.events : [])
+      setIncidents((prev) => applyIncidentStatusFromDispatch(prev, updated))
       return { ok: true, dispatch: updated }
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Failed to advance dispatch stage.'
@@ -235,14 +329,12 @@ export function useEmergencyData() {
     }
   }, [])
 
-  const selectedIncident =
-    incidents.find((item) => item.id === selectedIncidentId) || incidents[0] || null
-
-  const activeDispatchForSelected = selectedIncident
-    ? dispatches.find((d) => d.incident_id === selectedIncident.id && d.status !== 'resolved') ||
-      dispatches.find((d) => d.incident_id === selectedIncident.id) ||
-      null
-    : null
+  const selectedIncident = resolveSelectedIncident(incidents, selectedIncidentId)
+  const activeDispatchForSelected = resolveActiveDispatch(dispatches, selectedIncident)
+  const resolvedTriageResult = resolveTriageForSelectedIncident(
+    selectedIncident,
+    triageByIncidentId
+  )
 
   return {
     backendStatus,
@@ -255,7 +347,7 @@ export function useEmergencyData() {
     selectedIncident,
     selectedIncidentId: selectedIncident?.id || null,
     setSelectedIncidentId,
-    triageResult: triageResult || selectedIncident?.triage_assessment || null,
+    triageResult: resolvedTriageResult,
     nearbyData,
     selectedFacilityId,
     setSelectedFacilityId,
@@ -264,6 +356,8 @@ export function useEmergencyData() {
     activeDispatchForSelected,
     loading,
     submitBackendIncident,
+    lookupIncidentById,
+    resetDemoRecords,
     assessIncidentPriority,
     fetchNearbyFacilities,
     fetchRouteEstimate,

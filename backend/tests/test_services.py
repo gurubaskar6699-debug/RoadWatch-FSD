@@ -2,7 +2,7 @@ import httpx
 
 from app.database.models import IncidentModel
 from app.services import facility_service, routing_service
-from app.services.triage_service import assess_incident_priority
+from app.services.triage_service import HAZARD_WEIGHTS, assess_incident_priority
 
 
 def test_triage_engine_critical_multi_hazard():
@@ -117,3 +117,74 @@ def test_facility_recommendations_unknown_availability_and_no_invented_beds(db_s
             assert rec.facility.is_sample_data is True
             assert rec.road_distance_km is None
             assert rec.route_status == "fallback_routing_unavailable"
+
+
+def test_triage_hazard_vocabulary_contract_and_heavy_vehicle_category():
+    expected_weights = {
+        "fire_smoke": 22,
+        "trapped_occupants": 22,
+        "downed_power_line": 20,
+        "chemical_spill": 18,
+        "fuel_leak": 14,
+        "poor_visibility": 10,
+        "heavy_traffic_exposure": 8,
+        "none": 0,
+    }
+    for hazard_key, expected_pts in expected_weights.items():
+        assert hazard_key in HAZARD_WEIGHTS
+        inc = IncidentModel(
+            id=f"INC-HAZ-{hazard_key}",
+            incident_type="road_debris",
+            latitude=12.9716,
+            longitude=77.5946,
+            location_label="Contract Check",
+            description="Contract check for hazard scoring",
+            reported_injury_severity="none",
+            people_involved=1,
+            road_blockage="none",
+            immediate_hazards=[hazard_key],
+            status="reported",
+            is_simulated=False,
+        )
+        triage = assess_incident_priority(inc)
+        hazard_factor = next(f for f in triage.factors_considered if f.factor == "immediate_hazards")
+        assert hazard_factor.points == expected_pts
+
+    # Legacy alias fire_or_smoke must normalize to fire_smoke (+22)
+    alias_inc = IncidentModel(
+        id="INC-HAZ-ALIAS",
+        incident_type="collision",
+        latitude=12.9716,
+        longitude=77.5946,
+        location_label="Alias Check",
+        description="Checks fire_or_smoke alias normalization",
+        reported_injury_severity="none",
+        people_involved=1,
+        road_blockage="none",
+        immediate_hazards=["fire_or_smoke"],
+        status="reported",
+        is_simulated=False,
+    )
+    alias_triage = assess_incident_priority(alias_inc)
+    alias_factor = next(f for f in alias_triage.factors_considered if f.factor == "immediate_hazards")
+    assert alias_factor.value == ["fire_smoke"]
+    assert alias_factor.points == 22
+
+    # heavy_vehicle_crash must be classified in high-impact (+12) category
+    truck_inc = IncidentModel(
+        id="INC-TRUCK-01",
+        incident_type="heavy_vehicle_crash",
+        latitude=12.9716,
+        longitude=77.5946,
+        location_label="Outer Ring Road",
+        description="Heavy vehicle rollover/collision check",
+        reported_injury_severity="none",
+        people_involved=1,
+        road_blockage="none",
+        immediate_hazards=[],
+        status="reported",
+        is_simulated=False,
+    )
+    truck_triage = assess_incident_priority(truck_inc)
+    cat_factor = next(f for f in truck_triage.factors_considered if f.factor == "incident_category")
+    assert cat_factor.points == 12

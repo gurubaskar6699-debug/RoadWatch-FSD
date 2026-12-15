@@ -16,6 +16,7 @@ import {
   advanceSosStageState,
   simulateEmergencyScenarioState,
   resetDemoDataState,
+  syncBackendDispatchState,
 } from './roadWatchLogic'
 
 export { DISPATCH_STAGES }
@@ -192,6 +193,13 @@ export function RoadWatchProvider({ children }) {
     )
   }, [commitState])
 
+  const syncBackendDispatch = useCallback(
+    ({ incidentId, dispatch }) => {
+      commitState((prev) => syncBackendDispatchState(prev, { incidentId, dispatch }))
+    },
+    [commitState]
+  )
+
   return (
     <RoadWatchContext.Provider
       value={{
@@ -213,6 +221,7 @@ export function RoadWatchProvider({ children }) {
         clearSosDispatch,
         simulateEmergencyScenario,
         resetDemoData,
+        syncBackendDispatch,
       }}
     >
       {children}

@@ -32,6 +32,7 @@ def test_incident_creation_retrieval_and_database_persistence(client, db_session
     assert inc_id.startswith("INC-")
     assert inc["priority"] == "CRITICAL"
     assert inc["status"] == "triaged"
+    assert inc["reporter_contact"] == "******0000"
 
     fetched = client.get(f"/api/incidents/{inc_id}")
     assert fetched.status_code == 200
@@ -223,3 +224,161 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
 
     final_inc = client.get(f"/api/incidents/{inc_id}").json()
     assert final_inc["status"] == "resolved"
+
+
+def test_incident_preserves_original_id_and_blocks_duplicate_creation(client):
+    res1 = client.post(
+        "/api/incidents",
+        json={
+            "id": "INC-ORIG-77",
+            "incident_type": "heavy_vehicle_crash",
+            "latitude": 12.9177,
+            "longitude": 77.6238,
+            "location_label": "Silk Board Ramp",
+            "description": "Original ID preservation test.",
+            "reported_injury_severity": "moderate",
+            "immediate_hazards": ["fire_or_smoke", "chemical_spill"],
+        },
+    )
+    assert res1.status_code == 201
+    body = res1.json()
+    assert body["id"] == "INC-ORIG-77"
+    assert body["immediate_hazards"] == ["fire_smoke", "chemical_spill"]
+
+    dup = client.post(
+        "/api/incidents",
+        json={
+            "id": "INC-ORIG-77",
+            "incident_type": "collision",
+            "latitude": 12.9177,
+            "longitude": 77.6238,
+            "location_label": "Silk Board Ramp",
+            "description": "Duplicate ID attempt.",
+        },
+    )
+    assert dup.status_code == 409
+
+
+def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client, db_session_factory):
+    # Genuine incident + dispatch (even if client omits or passes is_simulated=True, dispatch derives from incident)
+    real_inc_res = client.post(
+        "/api/incidents",
+        json={
+            "incident_type": "collision",
+            "latitude": 12.9716,
+            "longitude": 77.5946,
+            "location_label": "MG Road Genuine Accident",
+            "description": "Genuine user-reported incident.",
+            "reported_injury_severity": "severe",
+            "is_simulated": False,
+        },
+    )
+    real_inc_id = real_inc_res.json()["id"]
+    real_disp_res = client.post(
+        "/api/dispatches",
+        json={
+            "incident_id": real_inc_id,
+            "facility_id": "FAC-BLR-001",
+            "human_confirmed": True,
+            "confirmed_by": "Genuine Operator",
+            "is_simulated": True,
+        },
+    )
+    assert real_disp_res.status_code == 201
+    real_disp_body = real_disp_res.json()
+    real_disp_id = real_disp_body["id"]
+    assert real_disp_body["is_simulated"] is False
+
+    # Advance genuine dispatch to Stage 2 ("Triage")
+    stage2_res = client.patch(f"/api/dispatches/{real_disp_id}/stage", json={"event_note": "Genuine triage"})
+    assert stage2_res.status_code == 200
+    assert stage2_res.json()["current_stage"] == "Triage"
+
+    # Simulated incident creates a simulated dispatch even when is_simulated is omitted
+    sim_inc_res = client.post(
+        "/api/incidents",
+        json={
+            "incident_type": "multi_vehicle_pileup",
+            "latitude": 13.0358,
+            "longitude": 77.597,
+            "location_label": "Hebbal Simulated Drill",
+            "description": "Hackathon simulated drill.",
+            "is_simulated": True,
+        },
+    )
+    sim_inc_id = sim_inc_res.json()["id"]
+    sim_disp_res = client.post(
+        "/api/dispatches",
+        json={
+            "incident_id": sim_inc_id,
+            "facility_id": "FAC-BLR-001",
+            "human_confirmed": True,
+            "confirmed_by": "Demo Drill",
+        },
+    )
+    assert sim_disp_res.status_code == 201
+    sim_disp_body = sim_disp_res.json()
+    sim_disp_id = sim_disp_body["id"]
+    assert sim_disp_body["is_simulated"] is True
+
+    # Simulate an unverified DB dispatch flagged is_simulated=True linked to a genuine incident
+    with db_session_factory() as db:
+        from app.database.models import DispatchEventModel, DispatchModel, IncidentModel
+
+        genuine_2 = IncidentModel(
+            id="INC-GEN-SAFE",
+            incident_type="collision",
+            latitude=12.9352,
+            longitude=77.6245,
+            location_label="Koramangala Safe Record",
+            description="Genuine incident with mismatched dispatch flag.",
+            is_simulated=False,
+            status="escalated",
+        )
+        mismatched_disp = DispatchModel(
+            id="SOS-2026-999",
+            incident_id="INC-GEN-SAFE",
+            facility_id="FAC-BLR-002",
+            current_stage="SOS Triggered",
+            current_stage_index=0,
+            status="active",
+            is_simulated=True,
+            human_confirmed=True,
+            confirmed_by="Legacy Caller",
+        )
+        mismatched_event = DispatchEventModel(
+            dispatch_id="SOS-2026-999",
+            stage="SOS Triggered",
+            event_note="Should be preserved because parent incident is genuine.",
+        )
+        db.add_all([genuine_2, mismatched_disp, mismatched_event])
+        db.commit()
+
+    # Reject unconfirmed reset
+    unconfirmed = client.post("/api/demo/reset", json={"confirm": False})
+    assert unconfirmed.status_code == 400
+
+    # Execute confirmed reset
+    reset_res = client.post("/api/demo/reset", json={"confirm": True})
+    assert reset_res.status_code == 200
+    summary = reset_res.json()
+    assert summary["status"] == "reset_complete"
+    assert summary["deleted_simulated_incidents"] == 1
+    assert summary["deleted_simulated_dispatches"] == 1
+    assert summary["deleted_simulated_events"] == 1
+    assert summary["preserved_incidents"] == 2
+    assert summary["preserved_dispatches"] == 2
+    assert summary["facilities_count"] >= 5
+
+    # Verify simulated items are gone
+    assert client.get(f"/api/incidents/{sim_inc_id}").status_code == 404
+    assert client.get(f"/api/dispatches/{sim_disp_id}").status_code == 404
+
+    # Verify genuine incident, dispatch, and full 2-stage audit history remain completely intact
+    kept_real_inc = client.get(f"/api/incidents/{real_inc_id}")
+    assert kept_real_inc.status_code == 200
+    kept_real_disp = client.get(f"/api/dispatches/{real_disp_id}")
+    assert kept_real_disp.status_code == 200
+    assert kept_real_disp.json()["current_stage"] == "Triage"
+    assert len(kept_real_disp.json()["events"]) == 2
+    assert client.get("/api/dispatches/SOS-2026-999").status_code == 200

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from app.database.models import IncidentModel
-from app.schemas.incident import TriageFactor, TriageResultSchema
+from app.schemas.incident import TriageFactor, TriageResultSchema, normalize_hazard_key
 
 
 TRIAGE_DISCLAIMER = (
@@ -29,13 +29,15 @@ HAZARD_WEIGHTS = {
     "fire_smoke": (22, "Active fire or smoke hazard present"),
     "trapped_occupants": (22, "Occupants reportedly trapped requiring extrication"),
     "downed_power_line": (20, "Live electrical / downed power line hazard reported"),
-    "fuel_leak": (14, "Flammable fuel/chemical spill reported"),
-    "heavy_traffic_exposure": (8, "High-speed / heavy traffic exposure around scene"),
+    "chemical_spill": (18, "Hazardous cargo or chemical spill reported"),
+    "fuel_leak": (14, "Flammable fuel or oil spill reported"),
+    "poor_visibility": (10, "Poor visibility / fog or unlit corridor hazard"),
+    "heavy_traffic_exposure": (8, "High-speed or heavy traffic exposure around scene"),
     "none": (0, "No secondary physical hazards flagged"),
 }
 
-HIGH_RISK_CATEGORIES = {"multi_vehicle_pileup", "rollover", "pedestrian_hit"}
-MEDIUM_RISK_CATEGORIES = {"collision", "two_wheeler_crash", "road_accident"}
+HIGH_RISK_CATEGORIES = {"multi_vehicle_pileup", "rollover", "pedestrian_hit", "heavy_vehicle_crash"}
+MEDIUM_RISK_CATEGORIES = {"collision", "two_wheeler_crash", "road_accident", "road_debris"}
 
 
 def assess_incident_priority(incident: IncidentModel) -> TriageResultSchema:
@@ -92,10 +94,15 @@ def assess_incident_priority(incident: IncidentModel) -> TriageResultSchema:
         reasons.append(block_note)
 
     hazards = list(incident.immediate_hazards or [])
+    normalized_hazards: list[str] = []
     hazard_pts = 0
     matched_hazard_notes: list[str] = []
     for raw_hazard in hazards:
-        key = str(raw_hazard).strip().lower().replace(" ", "_")
+        key = normalize_hazard_key(str(raw_hazard))
+        if key not in normalized_hazards:
+            normalized_hazards.append(key)
+        else:
+            continue
         pts, note = HAZARD_WEIGHTS.get(key, (6, f"Reported scene hazard: {key}"))
         if pts > 0:
             hazard_pts += pts
@@ -105,7 +112,7 @@ def assess_incident_priority(incident: IncidentModel) -> TriageResultSchema:
     factors.append(
         TriageFactor(
             factor="immediate_hazards",
-            value=hazards,
+            value=normalized_hazards,
             points=hazard_pts,
             rationale="; ".join(matched_hazard_notes) if matched_hazard_notes else "No immediate hazards listed",
         )

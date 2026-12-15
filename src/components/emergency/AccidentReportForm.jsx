@@ -31,10 +31,11 @@ const BLOCKAGE_OPTIONS = [
 const HAZARD_OPTIONS = [
   { id: 'trapped_occupants', label: 'Trapped Occupants' },
   { id: 'fuel_leak', label: 'Fuel / Oil Leak' },
-  { id: 'fire_or_smoke', label: 'Fire or Smoke' },
+  { id: 'fire_smoke', label: 'Fire or Smoke' },
   { id: 'downed_power_line', label: 'Downed Power Line' },
   { id: 'chemical_spill', label: 'Hazardous Cargo Spill' },
   { id: 'poor_visibility', label: 'Poor Visibility / Fog' },
+  { id: 'heavy_traffic_exposure', label: 'Heavy Traffic Exposure' },
 ]
 
 const LOCATION_PRESETS = [

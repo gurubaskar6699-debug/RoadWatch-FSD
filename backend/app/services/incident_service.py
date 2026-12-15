@@ -18,8 +18,18 @@ def generate_incident_id(db: Session) -> str:
 
 
 def create_incident(db: Session, payload: IncidentCreate) -> IncidentModel:
+    if payload.id:
+        incident_id = payload.id.strip()
+        if db.get(IncidentModel, incident_id) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Incident '{incident_id}' already exists in backend storage.",
+            )
+    else:
+        incident_id = generate_incident_id(db)
+
     incident = IncidentModel(
-        id=generate_incident_id(db),
+        id=incident_id,
         incident_type=payload.incident_type,
         latitude=payload.latitude,
         longitude=payload.longitude,

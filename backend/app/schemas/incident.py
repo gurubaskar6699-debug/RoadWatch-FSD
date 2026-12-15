@@ -20,7 +20,38 @@ RoadBlockageStatus = Literal[
 ]
 
 
+HAZARD_ALIASES: dict[str, str] = {
+    "fire_or_smoke": "fire_smoke",
+    "fire/smoke": "fire_smoke",
+    "hazardous_cargo_spill": "chemical_spill",
+    "fog": "poor_visibility",
+}
+
+
+def normalize_hazard_key(raw: str) -> str:
+    cleaned = raw.strip().lower().replace(" ", "_")
+    return HAZARD_ALIASES.get(cleaned, cleaned)
+
+
+def mask_reporter_contact(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= 4:
+        return "****"
+    return f"{'*' * (len(cleaned) - 4)}{cleaned[-4:]}"
+
+
 class IncidentCreate(BaseModel):
+    id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="Optional client/original incident ID to preserve when persisting without duplication.",
+    )
     incident_type: str = Field(
         default="collision",
         min_length=2,
@@ -58,7 +89,13 @@ class IncidentCreate(BaseModel):
     @field_validator("immediate_hazards")
     @classmethod
     def sanitize_hazards(cls, values: list[str]) -> list[str]:
-        return [v.strip().lower().replace(" ", "_") for v in values if isinstance(v, str) and v.strip()]
+        seen: list[str] = []
+        for val in values:
+            if isinstance(val, str) and val.strip():
+                normalized = normalize_hazard_key(val)
+                if normalized not in seen:
+                    seen.append(normalized)
+        return seen
 
 
 class TriageFactor(BaseModel):
@@ -93,6 +130,11 @@ class IncidentOut(BaseModel):
     road_blockage: str
     immediate_hazards: list[str]
     reporter_contact: str | None
+
+    @field_validator("reporter_contact", mode="before")
+    @classmethod
+    def sanitize_exposed_contact(cls, value: str | None) -> str | None:
+        return mask_reporter_contact(value)
     priority: str | None
     triage_assessment: dict[str, Any] | None
     status: str

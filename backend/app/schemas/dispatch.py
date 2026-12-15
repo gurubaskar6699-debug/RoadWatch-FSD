@@ -22,7 +22,10 @@ class DispatchCreate(BaseModel):
     )
     confirmed_by: str = Field(default="Human Operator Console", min_length=2, max_length=120)
     event_note: str | None = Field(default=None, max_length=500)
-    is_simulated: bool = True
+    is_simulated: bool | None = Field(
+        default=None,
+        description="Optional; defaults to and aligns with the associated incident's is_simulated status.",
+    )
     estimated_distance_km: float | None = Field(default=None, ge=0.0)
     estimated_duration_min: float | None = Field(default=None, ge=0.0)
     route_source: str = Field(default="osrm", max_length=64)

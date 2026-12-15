@@ -198,12 +198,16 @@ export function createReportAndIncidentState(
     lat,
     lng,
     incidentType,
+    incidentId: providedIncidentId = null,
+    backendIncidentId = null,
+    backendPriority = null,
+    demoGenerated = false,
     isSimulated = false,
   }
 ) {
   const { now, date, stamp } = formatNow()
   const reportId = generateSequentialId('REP', state.reports)
-  const incidentId = generateEventId('INC')
+  const incidentId = providedIncidentId ? String(providedIncidentId) : generateEventId('INC')
 
   const etaDate = new Date(now.getTime() + (severity === 'critical' ? 2 : 5) * 86400000)
     .toISOString()
@@ -222,6 +226,8 @@ export function createReportAndIncidentState(
   const newReport = {
     id: reportId,
     linkedIncidentId: incidentId,
+    backendIncidentId: backendIncidentId || (providedIncidentId ? incidentId : null),
+    priority: backendPriority || null,
     area: area.trim(),
     issueType,
     severity,
@@ -230,7 +236,7 @@ export function createReportAndIncidentState(
     status: 'active',
     estimatedResolution: etaDate,
     description: description.trim(),
-    demoGenerated: false,
+    demoGenerated: Boolean(demoGenerated),
     isSimulated,
     timeline: [
       {
@@ -275,6 +281,8 @@ export function createReportAndIncidentState(
   const newIncident = {
     id: incidentId,
     linkedReportId: reportId,
+    backendIncidentId: backendIncidentId || (providedIncidentId ? incidentId : null),
+    priority: backendPriority || null,
     lat: resolvedLat,
     lng: resolvedLng,
     type: incidentType || ISSUE_TO_TYPE[issueType] || 'pothole',
@@ -287,7 +295,7 @@ export function createReportAndIncidentState(
     reporter,
     repairTeam: contractor,
     eta: severity === 'critical' ? '2 hours' : '4 hours',
-    demoGenerated: false,
+    demoGenerated: Boolean(demoGenerated),
     isSimulated,
   }
 
@@ -1009,5 +1017,69 @@ export function resetDemoDataState(
     sosDispatches: remainingDispatches,
     activeSosIncidentId: activeIncStillExists ? state.activeSosIncidentId : null,
     selectedSosFacilityId: 1,
+  }
+}
+
+export function syncBackendDispatchState(state, { incidentId, dispatch }) {
+  if (!dispatch || (!incidentId && !dispatch.incident_id)) {
+    return state
+  }
+  const targetId = incidentId ?? dispatch.incident_id
+  const stage = dispatch.current_stage || DISPATCH_STAGES[0]
+  const stageIdx =
+    typeof dispatch.current_stage_index === 'number'
+      ? dispatch.current_stage_index
+      : DISPATCH_STAGES.indexOf(stage)
+  const isResolved = stage === 'Resolved' || dispatch.status === 'resolved'
+  const incidentStatus = isResolved
+    ? 'resolved'
+    : stageIdx >= 2
+    ? 'dispatched'
+    : 'escalated'
+  const reportStatus = isResolved
+    ? 'completed'
+    : stageIdx >= 2
+    ? 'dispatched'
+    : 'escalated'
+  const events = Array.isArray(dispatch.events) ? dispatch.events : []
+
+  const nextIncidents = state.incidents.map((inc) =>
+    idsMatch(inc.id, targetId) || idsMatch(inc.backendIncidentId, targetId)
+      ? {
+          ...inc,
+          backendIncidentId: dispatch.incident_id,
+          status: incidentStatus,
+          sosDispatchId: dispatch.id,
+          sosStage: stage,
+          dispatchHistory: events,
+        }
+      : inc
+  )
+
+  const nextReports = state.reports.map((rep) => {
+    if (!idsMatch(rep.linkedIncidentId, targetId) && !idsMatch(rep.backendIncidentId, targetId)) {
+      return rep
+    }
+    return {
+      ...rep,
+      backendIncidentId: dispatch.incident_id,
+      status: reportStatus,
+      sosDispatchId: dispatch.id,
+      sosStage: stage,
+      dispatchHistory: events,
+      timeline: isResolved && Array.isArray(rep.timeline)
+        ? rep.timeline.map((t) => ({
+            ...t,
+            completed: true,
+            date: t.date === 'Pending' ? 'Closed via SOS' : t.date,
+          }))
+        : rep.timeline,
+    }
+  })
+
+  return {
+    ...state,
+    incidents: nextIncidents,
+    reports: nextReports,
   }
 }

@@ -25,3 +25,10 @@ export async function advanceDispatchStage(id, payload = {}) {
 export async function getDispatchHistory(id) {
   return apiRequest(`/api/dispatches/${encodeURIComponent(id)}/history`)
 }
+
+export async function resetBackendDemoData(confirm = true) {
+  return apiRequest('/api/demo/reset', {
+    method: 'POST',
+    body: JSON.stringify({ confirm: Boolean(confirm) }),
+  })
+}
