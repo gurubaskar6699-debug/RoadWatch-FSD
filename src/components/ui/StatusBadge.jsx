@@ -1,8 +1,6 @@
 import React from 'react'
-import { useTheme } from '../../context/ThemeContext'
 
 export default function StatusBadge({ status, size = 'sm' }) {
-  const { isDark } = useTheme()
 
   const config = {
     active: { label: 'Active', bg: 'rgba(59, 130, 246, 0.12)', color: '#3B82F6', dot: '#3B82F6' },

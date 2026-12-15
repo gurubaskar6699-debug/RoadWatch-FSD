@@ -1,13 +1,11 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import { useTheme } from '../../context/ThemeContext'
 import GlassPanel from '../ui/GlassPanel'
 import SectionHeader from '../ui/SectionHeader'
 import { AlertCircle, AlertTriangle, Info } from 'lucide-react'
 import { getVisibleAlerts } from '../../context/roadWatchLogic'
 
 export default function LiveAlertFeed({ alerts }) {
-  const { isDark } = useTheme()
   const visibleAlerts = getVisibleAlerts(alerts)
 
   const alertConfig = {

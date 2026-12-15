@@ -10,6 +10,8 @@ import {
   DISPATCH_STAGES,
   DASHBOARD_ACTIVITY_LIMIT,
   DASHBOARD_ALERT_LIMIT,
+  normalizeId,
+  idsMatch,
   generateSequentialId,
   getVisibleActivities,
   getVisibleAlerts,
@@ -348,5 +350,267 @@ describe('Genuine preservation and demo-only reset', () => {
     assert.ok(reset.alerts.some((a) => a.message === 'Genuine citizen warning near Silk Board flyover'))
     assert.ok(reset.activities.length > 12)
     assert.ok(reset.alerts.length > 8)
+  })
+})
+
+describe('Incident ID normalization, edge cases, and helper parity', () => {
+  it('treats numeric and string incident IDs (1 vs "1") as equivalent without altering stored format', () => {
+    assert.equal(normalizeId(1), '1')
+    assert.equal(normalizeId(' 1 '), '1')
+    assert.equal(idsMatch(1, '1'), true)
+
+    let state = createBaseState({ activeSosIncidentId: '1' })
+
+    // Escalate via string "1" resolves numeric seed incident 1 and linked REP-2026-001
+    const esc = escalateIncidentToSosState(state, '1')
+    state = esc.state
+    assert.equal(esc.incident.id, 1)
+    assert.equal(state.activeSosIncidentId, 1)
+    assert.equal(state.incidents.find((i) => i.id === 1).status, 'escalated')
+    assert.equal(state.reports.find((r) => r.id === 'REP-2026-001').status, 'escalated')
+
+    // Triggering with string "1" while active dispatch exists on numeric 1 prevents duplicate
+    const first = triggerSosDispatchState(state, {
+      title: 'Call Ambulance',
+      desc: 'Seed dispatch',
+      incidentId: '1',
+    })
+    state = first.state
+    assert.equal(first.duplicate, false)
+    assert.equal(first.dispatch.incidentId, 1)
+    assert.equal(first.dispatch.linkedReportId, 'REP-2026-001')
+
+    const dupWithString = triggerSosDispatchState(state, {
+      title: 'Contact Police Hub',
+      desc: 'Duplicate across string/number',
+      incidentId: '1',
+    })
+    assert.equal(dupWithString.duplicate, true)
+    assert.equal(dupWithString.dispatch.id, first.dispatch.id)
+
+    // Complete via string "1" closes numeric incident, dispatch, and linked report
+    state = updateIncidentStatusState(state, '1', 'completed')
+    assert.equal(state.incidents.find((i) => i.id === 1).status, 'completed')
+    assert.equal(state.reports.find((r) => r.id === 'REP-2026-001').status, 'completed')
+    assert.equal(state.sosDispatches[0].status, 'resolved')
+    assert.equal(state.sosDispatches[0].currentStage, 'Resolved')
+  })
+
+  it('rejects missing, nullish, empty, and unrelated incident IDs without false matches', () => {
+    assert.equal(idsMatch(null, null), false)
+    assert.equal(idsMatch(undefined, null), false)
+    assert.equal(idsMatch('', ''), false)
+    assert.equal(idsMatch('', '1'), false)
+    assert.equal(idsMatch('01', 1), false)
+    assert.equal(idsMatch('10', 1), false)
+    assert.equal(idsMatch('1abc', 1), false)
+
+    let state = createBaseState({
+      incidents: [
+        ...structuredClone(mapIncidents),
+        {
+          id: 10,
+          lat: 12.95,
+          lng: 77.61,
+          type: 'pothole',
+          severity: 'medium',
+          title: 'Separate Incident 10',
+          status: 'active',
+        },
+      ],
+    })
+
+    // Missing ID escalation & status updates are safe no-ops
+    const missingEsc = escalateIncidentToSosState(state, 'INC-DOES-NOT-EXIST')
+    assert.equal(missingEsc.incident, null)
+    assert.equal(missingEsc.state, state)
+
+    const unchanged = updateIncidentStatusState(state, 'INC-DOES-NOT-EXIST', 'completed')
+    assert.equal(unchanged, state)
+
+    // Triggering with missing incident ID creates unlinked dispatch cleanly
+    const unlinked = triggerSosDispatchState(state, {
+      title: 'Emergency Alert Broadcast',
+      desc: 'Missing incident fallback',
+      incidentId: 'INC-DOES-NOT-EXIST',
+    })
+    state = unlinked.state
+    assert.equal(unlinked.duplicate, false)
+    assert.equal(unlinked.dispatch.incidentId, null)
+    assert.equal(unlinked.dispatch.linkedReportId, null)
+
+    // Updating incident 1 must not mutate unrelated incident 10 or dispatch on null incidentId
+    state = updateIncidentStatusState(state, '1', 'completed')
+    assert.equal(state.incidents.find((i) => i.id === 10).status, 'active')
+    assert.equal(state.sosDispatches[0].status, 'active')
+  })
+
+  it('closes linked dispatches identically via report completion without overwriting already resolved dispatches', () => {
+    let state = createBaseState()
+    const created = createReportAndIncidentState(state, {
+      area: 'Electronic City Phase 1',
+      issueType: 'Road Accident',
+      severity: 'critical',
+      description: 'Linked closure parity check',
+    })
+    state = created.state
+    const reportId = created.report.id
+    const incidentId = created.report.linkedIncidentId
+
+    const sos = triggerSosDispatchState(state, {
+      title: 'Call Ambulance',
+      desc: 'Dispatch awaiting report closure',
+      incidentId,
+    })
+    state = sos.state
+
+    // Advance report through remaining 4 stages (from AI Classification -> Quality Check & Resolve)
+    for (let i = 0; i < 4; i += 1) {
+      state = advanceReportStageState(state, reportId)
+    }
+
+    const report = state.reports.find((r) => r.id === reportId)
+    const dispatch = state.sosDispatches.find((d) => d.id === sos.dispatch.id)
+    assert.equal(report.status, 'completed')
+    assert.equal(dispatch.status, 'resolved')
+    assert.equal(dispatch.currentStage, 'Resolved')
+    assert.equal(
+      dispatch.stageHistory.every((s) => s.completed === true),
+      true
+    )
+    assert.match(dispatch.stageHistory[1].note, new RegExp(`Closed via linked report ${reportId}`))
+
+    // Subsequent status update on completed incident preserves existing resolved dispatch note
+    state = updateIncidentStatusState(state, incidentId, 'completed')
+    const afterRecomplete = state.sosDispatches.find((d) => d.id === sos.dispatch.id)
+    assert.match(afterRecomplete.stageHistory[1].note, new RegExp(`Closed via linked report ${reportId}`))
+  })
+
+  it('advances SOS dispatch linked with string incidentId "1" to numeric incident 1 without affecting unrelated records', () => {
+    const base = createBaseState()
+    const unrelatedRes = triggerSosDispatchState(base, {
+      title: 'Contact Police Hub',
+      desc: 'Unrelated incident 2 dispatch',
+      incidentId: 2,
+    })
+    let state = unrelatedRes.state
+    const unrelatedDispatchId = unrelatedRes.dispatch.id
+
+    const seededRes = triggerSosDispatchState(state, {
+      title: 'Call Ambulance',
+      desc: 'Seed incident 1 dispatch',
+      incidentId: 1,
+    })
+    state = seededRes.state
+    const targetDispatchId = seededRes.dispatch.id
+
+    // Simulate string "1" stored on dispatch.incidentId while mapIncidents retains numeric 1
+    state = {
+      ...state,
+      sosDispatches: state.sosDispatches.map((d) =>
+        d.id === targetDispatchId ? { ...d, incidentId: '1' } : d
+      ),
+    }
+
+    const adv = advanceSosStageState(state, targetDispatchId)
+    state = adv.state
+
+    assert.equal(adv.dispatch.currentStageIndex, 1)
+    assert.equal(adv.dispatch.currentStage, 'Triage')
+
+    const inc1 = state.incidents.find((i) => i.id === 1)
+    const inc2 = state.incidents.find((i) => i.id === 2)
+    const rep1 = state.reports.find((r) => r.id === 'REP-2026-001')
+    const unrelatedDispatch = state.sosDispatches.find((d) => d.id === unrelatedDispatchId)
+
+    assert.equal(typeof inc1.id, 'number')
+    assert.equal(inc1.sosStage, 'Triage')
+    assert.equal(inc1.sosDispatchId, targetDispatchId)
+    assert.equal(rep1.sosStage, 'Triage')
+    assert.equal(rep1.sosDispatchId, targetDispatchId)
+
+    // Unrelated incident 2 and its dispatch must remain unchanged
+    assert.equal(inc2.status, 'escalated')
+    assert.equal(inc2.sosStage, 'SOS Triggered')
+    assert.equal(unrelatedDispatch.currentStageIndex, 0)
+    assert.equal(unrelatedDispatch.currentStage, 'SOS Triggered')
+  })
+
+  it('handles whitespace-padded activeSosIncidentId during resetDemoDataState while preserving genuine records', () => {
+    let state = createBaseState()
+
+    // Genuine user incident with numeric ID + genuine dispatch on seed incident 1
+    const userInc = {
+      id: 901,
+      linkedReportId: null,
+      lat: 12.9716,
+      lng: 77.5946,
+      type: 'road_accident',
+      severity: 'critical',
+      title: 'Genuine Standalone Incident 901',
+      area: 'Genuine Corridor',
+      status: 'escalated',
+      demoGenerated: false,
+    }
+    state = {
+      ...state,
+      incidents: [userInc, ...state.incidents],
+    }
+
+    const genuineDispatch = triggerSosDispatchState(state, {
+      title: 'Call Ambulance',
+      desc: 'Genuine dispatch on seed incident 1',
+      incidentId: 1,
+    })
+    state = genuineDispatch.state
+
+    const sim = simulateEmergencyScenarioState(state)
+    state = sim.state
+
+    // Case A: whitespace-padded string matching seed incident " 1 " clears activeSosIncidentId on reset
+    const resetSeedActive = resetDemoDataState(
+      { ...state, activeSosIncidentId: ' 1 ' },
+      { citizenReports, mapIncidents, activityTimeline, liveAlerts }
+    )
+    assert.equal(resetSeedActive.activeSosIncidentId, null)
+    assert.equal(resetSeedActive.incidents.some((i) => i.id === 901), true)
+    assert.equal(
+      resetSeedActive.sosDispatches.some((d) => d.id === genuineDispatch.dispatch.id),
+      true
+    )
+    assert.equal(resetSeedActive.sosDispatches.some((d) => d.demoGenerated === true), false)
+    assert.equal(resetSeedActive.reports.some((r) => r.demoGenerated === true), false)
+
+    // Case B: whitespace-padded string matching genuine user incident " 901 " preserves active selection
+    const resetUserActive = resetDemoDataState(
+      { ...state, activeSosIncidentId: ' 901 ' },
+      { citizenReports, mapIncidents, activityTimeline, liveAlerts }
+    )
+    assert.equal(resetUserActive.activeSosIncidentId, ' 901 ')
+    assert.equal(resetUserActive.incidents.some((i) => i.id === 901), true)
+  })
+
+  it('canonicalizes closure note using target.id when updateIncidentStatusState receives padded " 1 "', () => {
+    let state = createBaseState()
+    const sos = triggerSosDispatchState(state, {
+      title: 'Call Ambulance',
+      desc: 'Closure note test',
+      incidentId: 1,
+    })
+    state = sos.state
+
+    state = updateIncidentStatusState(state, ' 1 ', 'completed')
+
+    const inc1 = state.incidents.find((i) => i.id === 1)
+    const rep1 = state.reports.find((r) => r.id === 'REP-2026-001')
+    const closedDispatch = state.sosDispatches.find((d) => d.id === sos.dispatch.id)
+
+    assert.equal(inc1.id, 1)
+    assert.equal(typeof inc1.id, 'number')
+    assert.equal(inc1.status, 'completed')
+    assert.equal(rep1.status, 'completed')
+    assert.equal(closedDispatch.status, 'resolved')
+    assert.equal(closedDispatch.incidentId, 1)
+    assert.equal(closedDispatch.stageHistory[1].note, 'Closed via incident 1 completion.')
   })
 })

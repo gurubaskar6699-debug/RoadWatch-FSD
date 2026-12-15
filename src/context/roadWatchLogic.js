@@ -97,9 +97,44 @@ export function normalizeDispatch(dispatch) {
 export function isLinkedPair(report, incident) {
   if (!report || !incident) return false
   return (
-    report.linkedIncidentId === incident.id ||
-    incident.linkedReportId === report.id
+    idsMatch(report.linkedIncidentId, incident.id) ||
+    idsMatch(incident.linkedReportId, report.id)
   )
+}
+
+export function normalizeId(id) {
+  if (id === null || id === undefined) return null
+  const normalized = String(id).trim()
+  return normalized.length > 0 ? normalized : null
+}
+
+export function idsMatch(a, b) {
+  const normA = normalizeId(a)
+  const normB = normalizeId(b)
+  return normA !== null && normB !== null && normA === normB
+}
+
+function closeLinkedSosDispatches(sosDispatches, shouldClose, stamp, closureNote) {
+  return sosDispatches.map((d) => {
+    if (!shouldClose(d) || d.status === 'resolved') return d
+    return {
+      ...d,
+      currentStageIndex: DISPATCH_STAGES.length - 1,
+      currentStage: 'Resolved',
+      status: 'resolved',
+      updatedAt: stamp,
+      stageHistory: d.stageHistory.map((step) =>
+        step.completed
+          ? step
+          : {
+              ...step,
+              completed: true,
+              timestamp: stamp,
+              note: closureNote,
+            }
+      ),
+    }
+  })
 }
 
 export function getVisibleActivities(activities = [], limit = DASHBOARD_ACTIVITY_LIMIT) {
@@ -325,29 +360,14 @@ export function advanceReportStageState(state, reportId) {
   )
 
   const nextDispatches = allDone
-    ? state.sosDispatches.map((d) => {
-        const matchesReport =
-          d.linkedReportId === targetReport.id ||
-          (targetReport.linkedIncidentId && d.incidentId === targetReport.linkedIncidentId)
-        if (!matchesReport || d.status === 'resolved') return d
-        return {
-          ...d,
-          currentStageIndex: DISPATCH_STAGES.length - 1,
-          currentStage: 'Resolved',
-          status: 'resolved',
-          updatedAt: stamp,
-          stageHistory: d.stageHistory.map((step) =>
-            step.completed
-              ? step
-              : {
-                  ...step,
-                  completed: true,
-                  timestamp: stamp,
-                  note: `Closed via linked report ${targetReport.id}.`,
-                }
-          ),
-        }
-      })
+    ? closeLinkedSosDispatches(
+        state.sosDispatches,
+        (d) =>
+          idsMatch(d.linkedReportId, targetReport.id) ||
+          idsMatch(d.incidentId, targetReport.linkedIncidentId),
+        stamp,
+        `Closed via linked report ${targetReport.id}.`
+      )
     : state.sosDispatches
 
   const nextActivities = prependActivity(
@@ -372,13 +392,13 @@ export function advanceReportStageState(state, reportId) {
 }
 
 export function updateIncidentStatusState(state, incidentId, nextStatus) {
-  const target = state.incidents.find((i) => i.id === incidentId)
+  const target = state.incidents.find((i) => idsMatch(i.id, incidentId))
   if (!target) return state
 
   const { stamp } = formatNow()
 
   const nextIncidents = state.incidents.map((inc) =>
-    inc.id === incidentId
+    idsMatch(inc.id, incidentId)
       ? {
           ...inc,
           status: nextStatus,
@@ -414,26 +434,12 @@ export function updateIncidentStatusState(state, incidentId, nextStatus) {
 
   const nextDispatches =
     nextStatus === 'completed'
-      ? state.sosDispatches.map((d) => {
-          if (d.incidentId !== incidentId || d.status === 'resolved') return d
-          return {
-            ...d,
-            currentStageIndex: DISPATCH_STAGES.length - 1,
-            currentStage: 'Resolved',
-            status: 'resolved',
-            updatedAt: stamp,
-            stageHistory: d.stageHistory.map((step) =>
-              step.completed
-                ? step
-                : {
-                    ...step,
-                    completed: true,
-                    timestamp: stamp,
-                    note: `Closed via incident ${incidentId} completion.`,
-                  }
-            ),
-          }
-        })
+      ? closeLinkedSosDispatches(
+          state.sosDispatches,
+          (d) => idsMatch(d.incidentId, target.id),
+          stamp,
+          `Closed via incident ${target.id} completion.`
+        )
       : state.sosDispatches
 
   const nextActivities = prependActivity(
@@ -460,7 +466,7 @@ export function updateIncidentStatusState(state, incidentId, nextStatus) {
 export function escalateIncidentToSosState(state, incidentOrId) {
   const targetId = typeof incidentOrId === 'object' ? incidentOrId?.id : incidentOrId
   const target =
-    state.incidents.find((i) => i.id === targetId) ||
+    state.incidents.find((i) => idsMatch(i.id, targetId)) ||
     (typeof incidentOrId === 'object' ? incidentOrId : null)
   if (!target) {
     return { incident: null, state }
@@ -471,7 +477,7 @@ export function escalateIncidentToSosState(state, incidentOrId) {
 
   if (target.status !== 'completed') {
     nextIncidents = state.incidents.map((inc) =>
-      inc.id === target.id
+      idsMatch(inc.id, target.id)
         ? { ...inc, status: 'escalated', sosStage: inc.sosStage || 'Escalated to RoadSoS' }
         : inc
     )
@@ -524,12 +530,13 @@ export function triggerSosDispatchState(
   }
 ) {
   const { time, stamp } = formatNow()
+  const requestedIncidentId = incidentId ?? state.activeSosIncidentId
   const targetIncident =
-    state.incidents.find((i) => i.id === (incidentId ?? state.activeSosIncidentId)) || null
+    state.incidents.find((i) => idsMatch(i.id, requestedIncidentId)) || null
 
   if (targetIncident) {
     const existingActive = state.sosDispatches.find(
-      (d) => d.incidentId === targetIncident.id && d.status !== 'resolved'
+      (d) => idsMatch(d.incidentId, targetIncident.id) && d.status !== 'resolved'
     )
     if (existingActive) {
       return {
@@ -588,7 +595,7 @@ export function triggerSosDispatchState(
   if (targetIncident) {
     nextActiveId = targetIncident.id
     nextIncidents = state.incidents.map((inc) =>
-      inc.id === targetIncident.id
+      idsMatch(inc.id, targetIncident.id)
         ? {
             ...inc,
             status: inc.status === 'completed' ? 'completed' : 'escalated',
@@ -692,10 +699,10 @@ export function advanceSosStageState(state, dispatchId, customNote = '') {
   let nextIncidents = state.incidents
   let nextReports = state.reports
 
-  if (targetDispatch.incidentId) {
-    const linkedIncident = state.incidents.find((i) => i.id === targetDispatch.incidentId)
+  if (targetDispatch.incidentId !== null && targetDispatch.incidentId !== undefined) {
+    const linkedIncident = state.incidents.find((i) => idsMatch(i.id, targetDispatch.incidentId))
     nextIncidents = state.incidents.map((inc) =>
-      inc.id === targetDispatch.incidentId
+      idsMatch(inc.id, targetDispatch.incidentId)
         ? {
             ...inc,
             status: nextLinkedStatus,
@@ -707,9 +714,9 @@ export function advanceSosStageState(state, dispatchId, customNote = '') {
 
     nextReports = state.reports.map((rep) => {
       const matches =
-        rep.id === targetDispatch.linkedReportId ||
+        idsMatch(rep.id, targetDispatch.linkedReportId) ||
         (linkedIncident && isLinkedPair(rep, linkedIncident)) ||
-        rep.linkedIncidentId === targetDispatch.incidentId
+        idsMatch(rep.linkedIncidentId, targetDispatch.incidentId)
       if (!matches) return rep
 
       const updatedTimeline = isResolved
@@ -955,18 +962,18 @@ export function resetDemoDataState(
   state,
   { citizenReports = [], mapIncidents = [], activityTimeline = [], liveAlerts = [] } = {}
 ) {
-  const seedReportIds = new Set(citizenReports.map((r) => r.id))
-  const seedIncidentIds = new Set(mapIncidents.map((i) => i.id))
+  const seedReportIds = new Set(citizenReports.map((r) => normalizeId(r.id)).filter(Boolean))
+  const seedIncidentIds = new Set(mapIncidents.map((i) => normalizeId(i.id)).filter(Boolean))
   const seedActivityIds = new Set(activityTimeline.map((a) => a.id))
   const seedAlertIds = new Set(liveAlerts.map((a) => a.id))
 
   const userReports = state.reports.filter(
-    (r) => r.demoGenerated !== true && !seedReportIds.has(r.id)
+    (r) => r.demoGenerated !== true && !seedReportIds.has(normalizeId(r.id))
   )
   const userIncidents = state.incidents.filter(
-    (i) => i.demoGenerated !== true && !seedIncidentIds.has(i.id)
+    (i) => i.demoGenerated !== true && !seedIncidentIds.has(normalizeId(i.id))
   )
-  const userIncidentIds = new Set(userIncidents.map((i) => i.id))
+  const userIncidentIds = new Set(userIncidents.map((i) => normalizeId(i.id)).filter(Boolean))
 
   // Preserve every genuine dispatch, including dispatches linked to seed incidents.
   // Reset only records explicitly marked demoGenerated === true.
@@ -990,8 +997,8 @@ export function resetDemoDataState(
   const nextReports = [...userReports, ...citizenReports]
   const nextIncidents = [...userIncidents, ...mapIncidents]
 
-  const activeIncStillExists =
-    state.activeSosIncidentId && userIncidentIds.has(state.activeSosIncidentId)
+  const activeNormId = normalizeId(state.activeSosIncidentId)
+  const activeIncStillExists = Boolean(activeNormId && userIncidentIds.has(activeNormId))
 
   return {
     ...state,
