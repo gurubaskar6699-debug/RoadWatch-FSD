@@ -11,8 +11,21 @@ node_modules
 dist
 dist-ssr
 *.local
+# Env and local databases
 .env
 .env.*
+!.env.example
+!backend/.env.example
+*.db
+*.sqlite
+*.sqlite3
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
 
 # Editor directories and files
 .vscode/*
