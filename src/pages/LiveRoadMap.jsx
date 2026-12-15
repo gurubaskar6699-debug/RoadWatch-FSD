@@ -1,13 +1,15 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useTheme } from '../context/ThemeContext'
 import { useRoadWatch } from '../context/RoadWatchContext'
+import { useEmergencyData } from '../hooks/useEmergencyData'
 import MapView from '../components/map/MapView'
 import IncidentPanel from '../components/map/IncidentPanel'
 import MapFilters from '../components/map/MapFilters'
+import RouteDetails from '../components/emergency/RouteDetails'
 import GlassPanel from '../components/ui/GlassPanel'
 import { trafficDensity } from '../data/mockData'
-import { Activity, MapPin, AlertTriangle, Zap, Plus, X, Check } from 'lucide-react'
+import { Activity, MapPin, AlertTriangle, Zap, Plus, X, Check, Building2 } from 'lucide-react'
 
 const ZONE_PRESETS = [
   { name: 'MG Road Junction', lat: 12.9716, lng: 77.5946 },
@@ -45,6 +47,51 @@ export default function LiveRoadMap() {
     () => incidents.find((i) => i.id === selectedIncidentId) || null,
     [incidents, selectedIncidentId]
   )
+
+  const emergency = useEmergencyData()
+
+  const activeMapFocusIncident = useMemo(() => {
+    if (selectedIncident) return selectedIncident
+    return (
+      filteredIncidents.find((i) => i.type === 'road_accident') ||
+      filteredIncidents[0] ||
+      emergency.incidents[0] ||
+      null
+    )
+  }, [selectedIncident, filteredIncidents, emergency.incidents])
+
+  const selectedBackendFacility = useMemo(() => {
+    const recs = emergency.nearbyData?.recommendations || []
+    return recs.find((r) => r.facility.id === emergency.selectedFacilityId)?.facility || recs[0]?.facility || null
+  }, [emergency.nearbyData, emergency.selectedFacilityId])
+
+  useEffect(() => {
+    const focusLat = activeMapFocusIncident?.latitude ?? activeMapFocusIncident?.lat
+    const focusLng = activeMapFocusIncident?.longitude ?? activeMapFocusIncident?.lng
+    if (typeof focusLat !== 'number' || typeof focusLng !== 'number') return
+    if (emergency.backendStatus !== 'connected') return
+    emergency.fetchNearbyFacilities(focusLat, focusLng)
+  }, [activeMapFocusIncident?.id, emergency.backendStatus])
+
+  useEffect(() => {
+    const focusLat = activeMapFocusIncident?.latitude ?? activeMapFocusIncident?.lat
+    const focusLng = activeMapFocusIncident?.longitude ?? activeMapFocusIncident?.lng
+    if (typeof focusLat !== 'number' || typeof focusLng !== 'number') return
+    if (!selectedBackendFacility || emergency.backendStatus !== 'connected') return
+    emergency.fetchRouteEstimate(
+      focusLat,
+      focusLng,
+      selectedBackendFacility.latitude,
+      selectedBackendFacility.longitude
+    )
+  }, [activeMapFocusIncident?.id, selectedBackendFacility?.id, emergency.backendStatus])
+
+  const accidentOverlayIncidents = useMemo(() => {
+    const localAccidents = filteredIncidents.filter(
+      (i) => i.type === 'road_accident' || i.severity === 'critical'
+    )
+    return [...localAccidents, ...emergency.incidents]
+  }, [filteredIncidents, emergency.incidents])
 
   const stats = {
     total: filteredIncidents.length,
@@ -170,6 +217,61 @@ export default function LiveRoadMap() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* OpenStreetMap Accident, Care Facility & Recommended Route Overlay */}
+      <div className="mt-5 space-y-3">
+        <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <Building2 size={16} className="text-emerald-500" />
+              OpenStreetMap Accident & Facility Route Overlay
+            </h3>
+            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              Displays accident markers (orange), selected incident (red), nearby sample care facilities (blue/green), and OSRM road route.
+            </p>
+          </div>
+          {emergency.nearbyData?.recommendations?.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {emergency.nearbyData.recommendations.slice(0, 4).map((rec) => {
+                const fac = rec.facility
+                const active = selectedBackendFacility?.id === fac.id
+                return (
+                  <button
+                    key={fac.id}
+                    type="button"
+                    onClick={() => emergency.setSelectedFacilityId(fac.id)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer"
+                    style={{
+                      background: active ? 'rgba(16, 185, 129, 0.14)' : 'var(--elevated-surface)',
+                      color: active ? '#10B981' : 'var(--text-secondary)',
+                      borderColor: active ? '#10B981' : 'var(--border-color)',
+                    }}
+                  >
+                    {fac.name.split(' ')[0]} {rec.road_distance_km != null ? `(${rec.road_distance_km} km)` : '(Ref)'}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        <RouteDetails
+          incident={activeMapFocusIncident}
+          facility={selectedBackendFacility}
+          routeEstimate={emergency.routeEstimate}
+          loading={emergency.loading.route}
+          extraIncidents={accidentOverlayIncidents}
+          extraFacilities={emergency.nearbyData?.recommendations || []}
+          onRefreshRoute={() => {
+            const fLat = activeMapFocusIncident?.latitude ?? activeMapFocusIncident?.lat
+            const fLng = activeMapFocusIncident?.longitude ?? activeMapFocusIncident?.lng
+            if (selectedBackendFacility && typeof fLat === 'number' && typeof fLng === 'number') {
+              emergency.fetchRouteEstimate(fLat, fLng, selectedBackendFacility.latitude, selectedBackendFacility.longitude)
+            }
+          }}
+          heightClass="h-80"
+        />
       </div>
 
       {/* Traffic Density */}

@@ -11,8 +11,14 @@ import {
 import {
   PhoneCall, ShieldAlert, Shield, Radio, Search, Star,
   Compass, Phone, Check, X, Clock, Users, CheckCircle2,
-  AlertTriangle, Play, RotateCcw, ArrowRight, FileText, Info
+  AlertTriangle, Play, RotateCcw, ArrowRight, FileText, Info, Database, ServerOff, RefreshCw
 } from 'lucide-react'
+import { useEmergencyData } from '../hooks/useEmergencyData'
+import AccidentReportForm from '../components/emergency/AccidentReportForm'
+import TriageResult from '../components/emergency/TriageResult'
+import FacilityRecommendations from '../components/emergency/FacilityRecommendations'
+import RouteDetails from '../components/emergency/RouteDetails'
+import DispatchTimeline from '../components/emergency/DispatchTimeline'
 import {
   emergencyQuickActions,
   emergencyFacilities,
@@ -68,7 +74,87 @@ export default function RoadSoS() {
     clearSosDispatch,
     simulateEmergencyScenario,
     resetDemoData,
+    addReport,
   } = useRoadWatch()
+
+  const emergency = useEmergencyData()
+  const [facilityFilter, setFacilityFilter] = useState('')
+  const [backendFallbackNotice, setBackendFallbackNotice] = useState(null)
+
+  const selectedBackendFacility = useMemo(() => {
+    const recs = emergency.nearbyData?.recommendations || []
+    return recs.find((r) => r.facility.id === emergency.selectedFacilityId)?.facility || recs[0]?.facility || null
+  }, [emergency.nearbyData, emergency.selectedFacilityId])
+
+  useEffect(() => {
+    const inc = emergency.selectedIncident
+    if (!inc) return
+    emergency.fetchNearbyFacilities(inc.latitude, inc.longitude, facilityFilter || null)
+  }, [emergency.selectedIncident?.id, facilityFilter])
+
+  useEffect(() => {
+    const inc = emergency.selectedIncident
+    const fac = selectedBackendFacility
+    if (!inc || !fac) return
+    emergency.fetchRouteEstimate(inc.latitude, inc.longitude, fac.latitude, fac.longitude)
+  }, [emergency.selectedIncident?.id, selectedBackendFacility?.id])
+
+  useEffect(() => {
+    if (emergency.activeDispatchForSelected?.id) {
+      emergency.loadDispatchHistory(emergency.activeDispatchForSelected.id)
+    }
+  }, [emergency.activeDispatchForSelected?.id])
+
+  const handleBackendAccidentSubmit = async (payload) => {
+    setBackendFallbackNotice(null)
+    const res = await emergency.submitBackendIncident(payload)
+    if (res.ok) {
+      const severityMap = {
+        CRITICAL: 'critical',
+        HIGH: 'high',
+        MEDIUM: 'medium',
+        LOW: 'low',
+      }
+      addReport({
+        area: payload.location_label,
+        issueType: 'Road Accident',
+        severity: severityMap[res.incident?.priority] || 'high',
+        description: `[Backend ${res.incident.id}] ${payload.description}`,
+        reporter: 'RoadSOS Accident Intake',
+        lat: payload.latitude,
+        lng: payload.longitude,
+        demoGenerated: Boolean(payload.is_simulated),
+      })
+      showNotice(
+        'info',
+        `Backend-persisted incident ${res.incident.id} created (Priority: ${res.incident.priority}). Select a nearby care facility and review OSRM route below.`
+      )
+      return res
+    }
+
+    if (res.isNetworkError) {
+      const createdLocal = addReport({
+        area: payload.location_label,
+        issueType: 'Road Accident',
+        severity:
+          payload.reported_injury_severity === 'critical_life_threatening' ||
+          payload.reported_injury_severity === 'severe'
+            ? 'critical'
+            : 'high',
+        description: `[Local Fallback — Backend Offline] ${payload.description}`,
+        reporter: 'RoadSOS Local Fallback',
+        lat: payload.latitude,
+        lng: payload.longitude,
+        demoGenerated: Boolean(payload.is_simulated),
+      })
+      setBackendFallbackNotice(
+        `Backend request failed (${res.error}). Incident was NOT persisted to SQLite. Recorded locally as demonstration fallback (${createdLocal.id}).`
+      )
+    } else {
+      setBackendFallbackNotice(`Backend validation error: ${res.error}`)
+    }
+    return res
+  }
 
   const [activeCategory, setActiveCategory] = useState('All')
   const [searchTerm, setSearchTerm] = useState('')
@@ -293,6 +379,155 @@ export default function RoadSoS() {
           </button>
         </div>
       )}
+
+      {/* BACKEND ACCIDENT-TO-CARE COORDINATION PIPELINE (FastAPI + SQLite + OSRM) */}
+      <div className="mb-8 space-y-5">
+        <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center"
+              style={{
+                background:
+                  emergency.backendStatus === 'connected'
+                    ? 'rgba(16, 185, 129, 0.14)'
+                    : 'rgba(239, 68, 68, 0.14)',
+                color: emergency.backendStatus === 'connected' ? '#10B981' : '#EF4444',
+              }}
+            >
+              {emergency.backendStatus === 'connected' ? <Database size={18} /> : <ServerOff size={18} />}
+            </div>
+            <div>
+              <div className="text-xs font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                RoadSOS Backend Coordination Hub
+                <span
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                  style={{
+                    background:
+                      emergency.backendStatus === 'connected'
+                        ? 'rgba(16, 185, 129, 0.15)'
+                        : 'rgba(239, 68, 68, 0.15)',
+                    color: emergency.backendStatus === 'connected' ? '#10B981' : '#EF4444',
+                  }}
+                >
+                  {emergency.backendStatus === 'connected'
+                    ? 'Backend-persisted (SQLite)'
+                    : emergency.backendStatus === 'checking'
+                    ? 'Checking Backend...'
+                    : 'Backend Offline — Local Fallback Only'}
+                </span>
+              </div>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                Citizen Report &rarr; Explainable Priority &rarr; Sample Facility Ranking &rarr; OSRM Road Route &rarr; Human Confirmation &rarr; 7-Stage Dispatch
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {emergency.incidents.length > 0 && (
+              <select
+                aria-label="Select backend-persisted incident"
+                value={emergency.selectedIncidentId || ''}
+                onChange={(e) => emergency.setSelectedIncidentId(e.target.value)}
+                className="bg-[var(--bg-main)] px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs text-primary max-w-xs"
+              >
+                {emergency.incidents.map((inc) => (
+                  <option key={inc.id} value={inc.id}>
+                    {inc.id} — {inc.location_label} ({inc.priority || 'UNASSESSED'})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={emergency.syncBackend}
+              disabled={emergency.loading.sync}
+              className="px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-color)] text-primary flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={13} className={emergency.loading.sync ? 'animate-spin' : ''} />
+              Sync Backend
+            </button>
+          </div>
+        </div>
+
+        {(backendFallbackNotice || emergency.backendError) && (
+          <div
+            className="px-4 py-3 rounded-xl border text-xs flex items-center justify-between gap-3"
+            style={{
+              background: 'rgba(239, 68, 68, 0.1)',
+              borderColor: 'rgba(239, 68, 68, 0.35)',
+              color: '#EF4444',
+            }}
+          >
+            <span>{backendFallbackNotice || emergency.backendError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setBackendFallbackNotice(null)
+                emergency.clearError()
+              }}
+              className="cursor-pointer"
+              aria-label="Dismiss backend error"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        <AccidentReportForm
+          onSubmit={handleBackendAccidentSubmit}
+          submitting={emergency.loading.incidentSubmit}
+          backendStatus={emergency.backendStatus}
+        />
+
+        {emergency.selectedIncident && (
+          <div className="space-y-5">
+            <TriageResult
+              triage={emergency.triageResult}
+              onRecalculate={() => emergency.assessIncidentPriority(emergency.selectedIncident.id)}
+              loading={emergency.loading.triage}
+              sourceLabel={emergency.selectedIncident.is_simulated ? 'Backend-persisted + Simulated' : 'Backend-persisted'}
+            />
+
+            <FacilityRecommendations
+              nearbyData={emergency.nearbyData}
+              selectedFacilityId={selectedBackendFacility?.id || null}
+              onSelectFacility={emergency.setSelectedFacilityId}
+              loading={emergency.loading.facilities}
+              facilityTypeFilter={facilityFilter}
+              onChangeFilter={setFacilityFilter}
+            />
+
+            <RouteDetails
+              incident={emergency.selectedIncident}
+              facility={selectedBackendFacility}
+              routeEstimate={emergency.routeEstimate}
+              loading={emergency.loading.route}
+              onRefreshRoute={() =>
+                selectedBackendFacility &&
+                emergency.fetchRouteEstimate(
+                  emergency.selectedIncident.latitude,
+                  emergency.selectedIncident.longitude,
+                  selectedBackendFacility.latitude,
+                  selectedBackendFacility.longitude
+                )
+              }
+            />
+
+            <DispatchTimeline
+              dispatch={emergency.activeDispatchForSelected}
+              events={emergency.dispatchHistory.length > 0 ? emergency.dispatchHistory : emergency.activeDispatchForSelected?.events || []}
+              selectedIncident={emergency.selectedIncident}
+              selectedFacility={selectedBackendFacility}
+              routeEstimate={emergency.routeEstimate}
+              loading={emergency.loading.dispatchCreate || emergency.loading.dispatchAdvance}
+              onCreateDispatch={emergency.createBackendDispatch}
+              onAdvanceStage={emergency.advanceBackendDispatch}
+              stages={DISPATCH_STAGES}
+            />
+          </div>
+        )}
+      </div>
 
       {/* ACTIVE ESCALATED INCIDENT PANEL */}
       <GlassPanel className="mb-6" padding="p-5">

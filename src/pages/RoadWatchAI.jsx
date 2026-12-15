@@ -224,22 +224,37 @@ export default function RoadWatchAI() {
       className="p-1 sm:p-2"
     >
       {/* Header */}
-      <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="mb-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
             RoadWatch <span style={{ color: 'var(--accent-orange)' }}>AI Assistant</span>
             <Sparkles className="w-5 h-5 animate-pulse text-[var(--accent-orange)]" />
           </h1>
           <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
-            Intelligent defect classification, real-time civic queries, and anomaly forecasting.
+            Rule-based defect intake simulation, civic queries, and demonstration risk forecasting.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 bg-[rgba(16,185,129,0.08)] px-4 py-2 rounded-xl border border-[rgba(16,185,129,0.15)] self-start md:self-auto">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-ping" />
-          <span className="text-xs font-semibold" style={{ color: '#10B981' }}>AI CORE: ACTIVE</span>
-          <span className="text-[10px] opacity-60" style={{ color: 'var(--text-secondary)' }}>LATENCY: 14ms</span>
+        <div className="flex items-center gap-3 bg-[rgba(251,191,36,0.1)] px-4 py-2 rounded-xl border border-[rgba(251,191,36,0.25)] self-start md:self-auto">
+          <div className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
+          <span className="text-xs font-semibold" style={{ color: '#D97706' }}>RULE-BASED DEMO MODE</span>
+          <span className="text-[10px] opacity-75" style={{ color: 'var(--text-secondary)' }}>NON-CV HEURISTIC</span>
         </div>
+      </div>
+
+      <div
+        className="mb-6 px-4 py-3 rounded-xl border text-xs flex items-start gap-2.5"
+        style={{
+          background: 'rgba(59, 130, 246, 0.08)',
+          borderColor: 'rgba(59, 130, 246, 0.25)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <ShieldAlert className="w-4 h-4 text-blue-500 mt-0.5 flex-shrink-0" />
+        <span>
+          <strong style={{ color: 'var(--text-primary)' }}>Model Transparency Notice:</strong> Image attachments and chat prompts use{' '}
+          <strong>deterministic keyword and rule-based simulation</strong> to log structured reports for demonstration. No trained deep computer-vision inference model or live CCTV stream is executed in the browser.
+        </span>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">

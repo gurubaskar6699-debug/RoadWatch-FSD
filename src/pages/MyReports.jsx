@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useTheme } from '../context/ThemeContext'
 import { useRoadWatch } from '../context/RoadWatchContext'
+import { useEmergencyData } from '../hooks/useEmergencyData'
 import GlassPanel from '../components/ui/GlassPanel'
 import StatCard from '../components/ui/StatCard'
 import StatusBadge from '../components/ui/StatusBadge'
@@ -22,7 +23,8 @@ import {
 
 export default function MyReports() {
   const { isDark } = useTheme()
-  const { reports, addReport, advanceReportStage } = useRoadWatch()
+  const { reports, incidents, sosDispatches, addReport, advanceReportStage } = useRoadWatch()
+  const emergency = useEmergencyData()
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [selectedReportId, setSelectedReportId] = useState(reports[0]?.id || '')
@@ -50,6 +52,28 @@ export default function MyReports() {
   }, [reports])
 
   const selectedReport = reports.find((r) => r.id === selectedReportId) || reports[0]
+  const linkedIncident = selectedReport
+    ? incidents.find(
+        (i) =>
+          String(i.id) === String(selectedReport.linkedIncidentId ?? selectedReport.incidentId ?? '') ||
+          String(i.linkedReportId || '') === String(selectedReport.id)
+      ) || null
+    : null
+  const linkedDispatch = selectedReport
+    ? sosDispatches.find(
+        (d) =>
+          (selectedReport.sosDispatchId && d.id === selectedReport.sosDispatchId) ||
+          (linkedIncident && String(d.incidentId) === String(linkedIncident.id))
+      ) || null
+    : null
+  const reportCoordinates = useMemo(() => {
+    const lat = selectedReport?.lat ?? linkedIncident?.lat
+    const lng = selectedReport?.lng ?? linkedIncident?.lng
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      return `${lat.toFixed(4)}, ${lng.toFixed(4)}`
+    }
+    return 'Not attached'
+  }, [selectedReport, linkedIncident])
 
   const filteredReports = reports.filter((report) => {
     const matchesSearch =
@@ -61,17 +85,29 @@ export default function MyReports() {
   })
 
   const handleExportCsv = () => {
-    const header = ['Report ID', 'Area', 'Issue Type', 'Severity', 'Date Submitted', 'Contractor', 'Status', 'ETA']
-    const rows = filteredReports.map((r) => [
-      r.id,
-      `"${r.area.replace(/"/g, '""')}"`,
-      r.issueType,
-      r.severity,
-      r.dateSubmitted,
-      `"${(r.contractor || 'Awaiting').replace(/"/g, '""')}"`,
-      r.status,
-      r.estimatedResolution || '',
-    ])
+    const header = ['Report ID', 'Area', 'Category', 'Severity/Priority', 'Coordinates', 'Linked Dispatch ID', 'Date Submitted', 'Contractor', 'Status', 'ETA']
+    const rows = filteredReports.map((r) => {
+      const inc = incidents.find(
+        (i) =>
+          String(i.id) === String(r.linkedIncidentId ?? r.incidentId ?? '') ||
+          String(i.linkedReportId || '') === String(r.id)
+      )
+      const lat = r.lat ?? inc?.lat
+      const lng = r.lng ?? inc?.lng
+      const coords = typeof lat === 'number' && typeof lng === 'number' ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'N/A'
+      return [
+        r.id,
+        `"${r.area.replace(/"/g, '""')}"`,
+        r.issueType,
+        r.severity,
+        `"${coords}"`,
+        r.sosDispatchId || 'None',
+        r.dateSubmitted,
+        `"${(r.contractor || 'Awaiting').replace(/"/g, '""')}"`,
+        r.status,
+        r.estimatedResolution || '',
+      ]
+    })
     const csv = [header.join(','), ...rows.map((row) => row.join(','))].join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -277,18 +313,52 @@ export default function MyReports() {
                 {/* Meta details */}
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
-                    <span className="text-[9px] block text-secondary font-semibold uppercase">Contractor</span>
-                    <span className="font-bold text-xs mt-0.5 block truncate" style={{ color: 'var(--text-primary)' }}>
-                      {selectedReport.contractor || 'Awaiting'}
+                    <span className="text-[9px] block text-secondary font-semibold uppercase">Category & Priority</span>
+                    <span className="font-bold text-xs mt-0.5 block truncate capitalize" style={{ color: 'var(--text-primary)' }}>
+                      {selectedReport.issueType} ({selectedReport.severity})
                     </span>
                   </div>
                   <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
-                    <span className="text-[9px] block text-secondary font-semibold uppercase">Resolution ETA</span>
-                    <span className="font-bold text-xs mt-0.5 block" style={{ color: 'var(--text-primary)' }}>
-                      {selectedReport.estimatedResolution || 'Awaiting audit'}
+                    <span className="text-[9px] block text-secondary font-semibold uppercase">Coordinates</span>
+                    <span className="font-bold font-mono text-xs mt-0.5 block truncate" style={{ color: 'var(--text-primary)' }}>
+                      {reportCoordinates}
+                    </span>
+                  </div>
+                  <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
+                    <span className="text-[9px] block text-secondary font-semibold uppercase">Linked Dispatch ID</span>
+                    <span className="font-bold font-mono text-xs mt-0.5 block truncate" style={{ color: 'var(--text-primary)' }}>
+                      {selectedReport.sosDispatchId || linkedDispatch?.id || 'Not Dispatched'}
+                    </span>
+                  </div>
+                  <div className="bg-[var(--elevated-surface)] p-2.5 rounded-xl border border-[var(--border-color)]">
+                    <span className="text-[9px] block text-secondary font-semibold uppercase">Contractor / ETA</span>
+                    <span className="font-bold text-xs mt-0.5 block truncate" style={{ color: 'var(--text-primary)' }}>
+                      {selectedReport.contractor || 'Awaiting'} • {selectedReport.estimatedResolution || 'Pending'}
                     </span>
                   </div>
                 </div>
+
+                {(linkedDispatch?.history?.length > 0 || emergency.dispatches.length > 0) && (
+                  <div className="bg-[var(--elevated-surface)] p-3 rounded-xl border border-[var(--border-color)] space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-500 block">
+                      Dispatch History
+                    </span>
+                    {linkedDispatch?.history?.length > 0 ? (
+                      linkedDispatch.history.map((entry, hIdx) => (
+                        <div key={hIdx} className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                          <span className="font-semibold">{entry.stage}</span>
+                          <span className="text-[10px] text-secondary">
+                            {entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : 'Logged'}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                        Backend SOS dispatches tracked: {emergency.dispatches.length} (open RoadSoS to view SQLite event logs).
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Timeline Stepper */}
                 <div className="flex-1 flex flex-col gap-3 mt-1 overflow-y-auto max-h-[300px]">
