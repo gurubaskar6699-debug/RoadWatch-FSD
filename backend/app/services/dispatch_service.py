@@ -3,7 +3,13 @@ import re
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, selectinload
 
-from app.database.models import DispatchEventModel, DispatchModel, FacilityModel, IncidentModel
+from app.database.models import (
+    DispatchEventModel,
+    DispatchModel,
+    FacilityModel,
+    IncidentModel,
+    OperatorUserModel,
+)
 from app.schemas.dispatch import DISPATCH_STAGES, DispatchCreate, DispatchStageUpdate
 
 
@@ -27,7 +33,22 @@ def generate_dispatch_id(db: Session) -> str:
     return candidate
 
 
-def create_dispatch(db: Session, payload: DispatchCreate) -> DispatchModel:
+def _format_operator_attribution(operator: OperatorUserModel) -> str:
+    label = f"{operator.display_name} (@{operator.username})".strip()
+    return label[:120]
+
+
+def create_dispatch(
+    db: Session,
+    payload: DispatchCreate,
+    current_operator: OperatorUserModel | None = None,
+) -> DispatchModel:
+    if current_operator is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated operator is required to confirm dispatch.",
+        )
+
     if not payload.human_confirmed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -66,13 +87,14 @@ def create_dispatch(db: Session, payload: DispatchCreate) -> DispatchModel:
     dispatch_id = generate_dispatch_id(db)
     initial_stage = DISPATCH_STAGES[0]
     derived_is_simulated = bool(incident.is_simulated)
+    operator_attribution = _format_operator_attribution(current_operator)
     note = (
-        payload.event_note.strip()
+        f"[{operator_attribution}] {payload.event_note.strip()}"
         if payload.event_note and payload.event_note.strip()
         else (
-            f"Simulated dispatch initiated with human confirmation by {payload.confirmed_by}."
+            f"Simulated dispatch initiated with human confirmation by {operator_attribution}."
             if derived_is_simulated
-            else f"Prototype dispatch coordination initiated with human confirmation by {payload.confirmed_by}."
+            else f"Prototype dispatch coordination initiated with human confirmation by {operator_attribution}."
         )
     )
 
@@ -85,7 +107,7 @@ def create_dispatch(db: Session, payload: DispatchCreate) -> DispatchModel:
         status="active",
         is_simulated=derived_is_simulated,
         human_confirmed=payload.human_confirmed,
-        confirmed_by=payload.confirmed_by,
+        confirmed_by=operator_attribution,
         estimated_distance_km=payload.estimated_distance_km,
         estimated_duration_min=payload.estimated_duration_min,
         route_source=payload.route_source,
@@ -130,8 +152,17 @@ def list_dispatches(db: Session) -> list[DispatchModel]:
 
 
 def advance_dispatch_stage(
-    db: Session, dispatch_id: str, payload: DispatchStageUpdate | None = None
+    db: Session,
+    dispatch_id: str,
+    payload: DispatchStageUpdate | None = None,
+    current_operator: OperatorUserModel | None = None,
 ) -> DispatchModel:
+    if current_operator is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated operator is required to advance dispatch stage.",
+        )
+
     dispatch = get_dispatch_or_404(db, dispatch_id)
 
     if dispatch.status == "resolved" or dispatch.current_stage_index >= len(DISPATCH_STAGES) - 1:
@@ -154,10 +185,11 @@ def advance_dispatch_stage(
     dispatch.current_stage = expected_stage
     dispatch.status = "resolved" if is_resolved else "active"
 
+    operator_attribution = _format_operator_attribution(current_operator)
     note = (
-        payload.event_note.strip()
+        f"[{operator_attribution}] {payload.event_note.strip()}"
         if payload and payload.event_note and payload.event_note.strip()
-        else f"Stage '{expected_stage}' recorded in simulated RoadSOS workflow."
+        else f"Stage '{expected_stage}' recorded by {operator_attribution} in RoadSOS workflow."
     )
     db.add(
         DispatchEventModel(

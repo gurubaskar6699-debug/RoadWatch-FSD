@@ -1,4 +1,5 @@
 from app.api.routes import facilities as facilities_route
+from app.core.config import settings
 from app.schemas.dispatch import DISPATCH_STAGES
 from app.services import facility_service, routing_service
 
@@ -11,7 +12,7 @@ def test_health_endpoint(client):
     assert body["database"] == "connected"
 
 
-def test_incident_creation_retrieval_and_database_persistence(client, db_session_factory):
+def test_incident_creation_retrieval_and_database_persistence(client, db_session_factory, operator_headers):
     payload = {
         "incident_type": "collision",
         "latitude": 12.9716,
@@ -32,15 +33,34 @@ def test_incident_creation_retrieval_and_database_persistence(client, db_session
     assert inc_id.startswith("INC-")
     assert inc["priority"] == "CRITICAL"
     assert inc["status"] == "triaged"
-    assert inc["reporter_contact"] == "******0000"
+    # Public unauthenticated creation response must not expose reporter PII
+    assert inc["reporter_contact"] is None
 
+    # Public retrieval omits reporter contact while preserving public road-safety fields
     fetched = client.get(f"/api/incidents/{inc_id}")
     assert fetched.status_code == 200
     assert fetched.json()["location_label"] == "MG Road Metro Pillar 124"
+    assert fetched.json()["latitude"] == 12.9716
+    assert fetched.json()["immediate_hazards"] == ["fuel_leak"]
+    assert fetched.json()["reporter_contact"] is None
 
     listed = client.get("/api/incidents")
     assert listed.status_code == 200
-    assert any(item["id"] == inc_id for item in listed.json())
+    public_item = next(item for item in listed.json() if item["id"] == inc_id)
+    assert public_item["reporter_contact"] is None
+
+    # Authenticated operators receive masked contact metadata only (never raw PII)
+    op_fetched = client.get(f"/api/incidents/{inc_id}", headers=operator_headers)
+    assert op_fetched.status_code == 200
+    assert op_fetched.json()["reporter_contact"] == "******0000"
+
+    op_listed = client.get("/api/incidents", headers=operator_headers)
+    assert op_listed.status_code == 200
+    op_item = next(item for item in op_listed.json() if item["id"] == inc_id)
+    assert op_item["reporter_contact"] == "******0000"
+
+    # Invalid bearer token on incident listing must fail closed rather than downgrade
+    assert client.get("/api/incidents", headers={"Authorization": "Bearer tampered.jwt.token"}).status_code == 401
 
     # Confirm actual SQLite persistence in a fresh Session
     with db_session_factory() as db:
@@ -51,7 +71,7 @@ def test_incident_creation_retrieval_and_database_persistence(client, db_session
         assert row.priority == "CRITICAL"
 
 
-def test_invalid_coordinates_and_api_errors(client):
+def test_invalid_coordinates_and_api_errors(client, operator_headers):
     bad_coords = {
         "incident_type": "collision",
         "latitude": 125.0,
@@ -65,14 +85,14 @@ def test_invalid_coordinates_and_api_errors(client):
     missing_inc = client.get("/api/incidents/INC-NONEXISTENT")
     assert missing_inc.status_code == 404
 
-    missing_triage = client.post("/api/triage/INC-NONEXISTENT")
+    missing_triage = client.post("/api/triage/INC-NONEXISTENT", headers=operator_headers)
     assert missing_triage.status_code == 404
 
     bad_nearby = client.get("/api/facilities/nearby?lat=99&lng=77")
     assert bad_nearby.status_code == 422
 
 
-def test_triage_endpoint_updates_priority(client):
+def test_triage_endpoint_updates_priority(client, operator_headers):
     create_res = client.post(
         "/api/incidents",
         json={
@@ -92,7 +112,7 @@ def test_triage_endpoint_updates_priority(client):
     inc = create_res.json()
     assert inc["priority"] is None
 
-    triage_res = client.post(f"/api/triage/{inc['id']}")
+    triage_res = client.post(f"/api/triage/{inc['id']}", headers=operator_headers)
     assert triage_res.status_code == 200
     triage = triage_res.json()
     assert triage["priority_level"] == "CRITICAL"
@@ -136,7 +156,9 @@ def test_facility_recommendation_and_route_endpoints(client, monkeypatch):
     assert route.json()["road_distance_km"] == 2.45
 
 
-def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, db_session_factory):
+def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(
+    client, db_session_factory, operator_headers
+):
     inc_res = client.post(
         "/api/incidents",
         json={
@@ -156,6 +178,7 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
     # Must enforce human confirmation
     unconfirmed = client.post(
         "/api/dispatches",
+        headers=operator_headers,
         json={
             "incident_id": inc_id,
             "facility_id": "FAC-BLR-001",
@@ -164,14 +187,15 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
     )
     assert unconfirmed.status_code == 400
 
-    # Create valid dispatch
+    # Create valid dispatch — client-supplied confirmed_by is ignored in favor of authenticated operator
     created = client.post(
         "/api/dispatches",
+        headers=operator_headers,
         json={
             "incident_id": inc_id,
             "facility_id": "FAC-BLR-001",
             "human_confirmed": True,
-            "confirmed_by": "Operator A",
+            "confirmed_by": "Spoofed Client Name",
             "is_simulated": True,
             "estimated_distance_km": 4.2,
             "estimated_duration_min": 11.0,
@@ -183,11 +207,13 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
     dispatch_id = dispatch["id"]
     assert dispatch_id.startswith("SOS-")
     assert dispatch["current_stage"] == "SOS Triggered"
+    assert dispatch["confirmed_by"] == "Duty Dispatch Operator (@test_operator)"
     assert len(dispatch["events"]) == 1
 
     # Duplicate active dispatch prevented -> 409 Conflict
     dup = client.post(
         "/api/dispatches",
+        headers=operator_headers,
         json={
             "incident_id": inc_id,
             "facility_id": "FAC-BLR-002",
@@ -199,6 +225,7 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
     # Invalid skip stage -> 400 Bad Request
     bad_jump = client.patch(
         f"/api/dispatches/{dispatch_id}/stage",
+        headers=operator_headers,
         json={"next_stage": "On Scene"},
     )
     assert bad_jump.status_code == 400
@@ -207,20 +234,24 @@ def test_dispatch_lifecycle_duplicate_prevention_and_persistent_history(client, 
     for expected_stage in DISPATCH_STAGES[1:]:
         step_res = client.patch(
             f"/api/dispatches/{dispatch_id}/stage",
+            headers=operator_headers,
             json={"next_stage": expected_stage, "event_note": f"Confirmed {expected_stage}"},
         )
         assert step_res.status_code == 200
         assert step_res.json()["current_stage"] == expected_stage
 
     # Advancing resolved dispatch prevented -> 409 Conflict
-    after_resolved = client.patch(f"/api/dispatches/{dispatch_id}/stage", json={})
+    after_resolved = client.patch(
+        f"/api/dispatches/{dispatch_id}/stage", headers=operator_headers, json={}
+    )
     assert after_resolved.status_code == 409
 
-    # Persistent history matches all 7 stages in SQLite
-    hist = client.get(f"/api/dispatches/{dispatch_id}/history")
+    # Persistent history matches all 7 stages in SQLite with operator attribution
+    hist = client.get(f"/api/dispatches/{dispatch_id}/history", headers=operator_headers)
     assert hist.status_code == 200
     events = hist.json()
     assert [e["stage"] for e in events] == list(DISPATCH_STAGES)
+    assert all("@test_operator" in e["event_note"] for e in events)
 
     final_inc = client.get(f"/api/incidents/{inc_id}").json()
     assert final_inc["status"] == "resolved"
@@ -259,7 +290,9 @@ def test_incident_preserves_original_id_and_blocks_duplicate_creation(client):
     assert dup.status_code == 409
 
 
-def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client, db_session_factory):
+def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(
+    client, db_session_factory, operator_headers, admin_headers, monkeypatch
+):
     # Genuine incident + dispatch (even if client omits or passes is_simulated=True, dispatch derives from incident)
     real_inc_res = client.post(
         "/api/incidents",
@@ -276,6 +309,7 @@ def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client
     real_inc_id = real_inc_res.json()["id"]
     real_disp_res = client.post(
         "/api/dispatches",
+        headers=operator_headers,
         json={
             "incident_id": real_inc_id,
             "facility_id": "FAC-BLR-001",
@@ -290,7 +324,11 @@ def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client
     assert real_disp_body["is_simulated"] is False
 
     # Advance genuine dispatch to Stage 2 ("Triage")
-    stage2_res = client.patch(f"/api/dispatches/{real_disp_id}/stage", json={"event_note": "Genuine triage"})
+    stage2_res = client.patch(
+        f"/api/dispatches/{real_disp_id}/stage",
+        headers=operator_headers,
+        json={"event_note": "Genuine triage"},
+    )
     assert stage2_res.status_code == 200
     assert stage2_res.json()["current_stage"] == "Triage"
 
@@ -309,6 +347,7 @@ def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client
     sim_inc_id = sim_inc_res.json()["id"]
     sim_disp_res = client.post(
         "/api/dispatches",
+        headers=operator_headers,
         json={
             "incident_id": sim_inc_id,
             "facility_id": "FAC-BLR-001",
@@ -354,12 +393,29 @@ def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client
         db.add_all([genuine_2, mismatched_disp, mismatched_event])
         db.commit()
 
-    # Reject unconfirmed reset
-    unconfirmed = client.post("/api/demo/reset", json={"confirm": False})
+    # Default setting ENABLE_DEMO_RESET=false must reject even admin reset safely without deleting records
+    assert settings.enable_demo_reset is False
+    disabled_res = client.post("/api/demo/reset", headers=admin_headers, json={"confirm": True})
+    assert disabled_res.status_code == 403
+    assert client.get(f"/api/incidents/{sim_inc_id}").status_code == 200
+    assert client.get(f"/api/dispatches/{sim_disp_id}", headers=operator_headers).status_code == 200
+
+    # Enable demo reset for admin execution tests
+    monkeypatch.setattr(settings, "enable_demo_reset", True)
+
+    # Anonymous and non-admin operator resets must be rejected even when enabled
+    anon_reset = client.post("/api/demo/reset", json={"confirm": True})
+    assert anon_reset.status_code == 401
+    op_reset = client.post("/api/demo/reset", headers=operator_headers, json={"confirm": True})
+    assert op_reset.status_code == 403
+    assert client.get(f"/api/incidents/{sim_inc_id}").status_code == 200
+
+    # Reject unconfirmed admin reset
+    unconfirmed = client.post("/api/demo/reset", headers=admin_headers, json={"confirm": False})
     assert unconfirmed.status_code == 400
 
-    # Execute confirmed reset
-    reset_res = client.post("/api/demo/reset", json={"confirm": True})
+    # Execute confirmed admin reset
+    reset_res = client.post("/api/demo/reset", headers=admin_headers, json={"confirm": True})
     assert reset_res.status_code == 200
     summary = reset_res.json()
     assert summary["status"] == "reset_complete"
@@ -372,13 +428,191 @@ def test_safe_demo_reset_requires_confirmation_and_preserves_real_records(client
 
     # Verify simulated items are gone
     assert client.get(f"/api/incidents/{sim_inc_id}").status_code == 404
-    assert client.get(f"/api/dispatches/{sim_disp_id}").status_code == 404
+    assert client.get(f"/api/dispatches/{sim_disp_id}", headers=operator_headers).status_code == 404
 
     # Verify genuine incident, dispatch, and full 2-stage audit history remain completely intact
     kept_real_inc = client.get(f"/api/incidents/{real_inc_id}")
     assert kept_real_inc.status_code == 200
-    kept_real_disp = client.get(f"/api/dispatches/{real_disp_id}")
+    kept_real_disp = client.get(f"/api/dispatches/{real_disp_id}", headers=operator_headers)
     assert kept_real_disp.status_code == 200
     assert kept_real_disp.json()["current_stage"] == "Triage"
     assert len(kept_real_disp.json()["events"]) == 2
-    assert client.get("/api/dispatches/SOS-2026-999").status_code == 200
+    assert client.get("/api/dispatches/SOS-2026-999", headers=operator_headers).status_code == 200
+
+
+def test_triage_and_dispatch_require_auth_reject_invalid_and_enforce_operator_identity(
+    client, db_session_factory, operator_headers, admin_headers
+):
+    from app.database.models import OperatorUserModel
+
+    # Public citizen reporting remains open without auth
+    pub_inc_res = client.post(
+        "/api/incidents",
+        json={
+            "incident_type": "collision",
+            "latitude": 12.9716,
+            "longitude": 77.5946,
+            "location_label": "MG Road Public Report",
+            "description": "Public citizen accident submission test.",
+            "reported_injury_severity": "moderate",
+        },
+    )
+    assert pub_inc_res.status_code == 201
+    inc_id = pub_inc_res.json()["id"]
+
+    # Unauthenticated calls rejected with 401 across triage and all dispatch endpoints
+    assert client.post(f"/api/triage/{inc_id}").status_code == 401
+    assert client.get("/api/dispatches").status_code == 401
+    assert (
+        client.post(
+            "/api/dispatches",
+            json={"incident_id": inc_id, "human_confirmed": True},
+        ).status_code
+        == 401
+    )
+    assert client.get("/api/dispatches/SOS-2026-001").status_code == 401
+    assert client.patch("/api/dispatches/SOS-2026-001/stage", json={}).status_code == 401
+    assert client.get("/api/dispatches/SOS-2026-001/history").status_code == 401
+
+    # Invalid / malformed bearer token rejected with 401
+    bad_headers = {"Authorization": "Bearer invalid.jwt.token"}
+    assert client.post(f"/api/triage/{inc_id}", headers=bad_headers).status_code == 401
+    assert client.get("/api/dispatches", headers=bad_headers).status_code == 401
+
+    # Admin role also succeeds on triage and dispatch creation; spoofed confirmed_by ignored
+    triage_adm = client.post(f"/api/triage/{inc_id}", headers=admin_headers)
+    assert triage_adm.status_code == 200
+
+    disp_res = client.post(
+        "/api/dispatches",
+        headers=admin_headers,
+        json={
+            "incident_id": inc_id,
+            "facility_id": "FAC-BLR-001",
+            "human_confirmed": True,
+            "confirmed_by": "Fake Impostor",
+        },
+    )
+    assert disp_res.status_code == 201
+    disp = disp_res.json()
+    assert disp["confirmed_by"] == "RoadSOS Command Admin (@test_admin)"
+    assert "Fake Impostor" not in disp["confirmed_by"]
+    assert len(client.get("/api/dispatches", headers=operator_headers).json()) == 1
+    assert client.get(f"/api/dispatches/{disp['id']}", headers=operator_headers).status_code == 200
+
+    # Revoked operator session token rejected across triage and dispatch endpoints (401)
+    assert client.post("/api/auth/logout", headers=admin_headers).status_code == 200
+    assert client.post(f"/api/triage/{inc_id}", headers=admin_headers).status_code == 401
+    assert client.patch(f"/api/dispatches/{disp['id']}/stage", headers=admin_headers, json={}).status_code == 401
+
+    # Deactivated operator with valid existing token rejected with 403
+    with db_session_factory() as db:
+        op = db.query(OperatorUserModel).filter(OperatorUserModel.username == "test_operator").first()
+        op.is_active = False
+        db.commit()
+
+    assert client.post(f"/api/triage/{inc_id}", headers=operator_headers).status_code == 403
+    assert client.get("/api/dispatches", headers=operator_headers).status_code == 403
+    assert (
+        client.patch(f"/api/dispatches/{disp['id']}/stage", headers=operator_headers, json={}).status_code
+        == 403
+    )
+
+
+def test_optional_operator_auth_header_validation_and_public_fallback(
+    client, db_session_factory, operator_headers
+):
+    from datetime import timedelta
+
+    from app.core.security import create_access_token
+    from app.database.models import OperatorSessionModel, OperatorUserModel
+
+    # Public citizen reporting works with no Authorization header and omits reporter PII
+    base_payload = {
+        "incident_type": "collision",
+        "latitude": 12.9716,
+        "longitude": 77.5946,
+        "location_label": "MG Road Optional Auth Check",
+        "description": "Public citizen report without auth header.",
+        "reported_injury_severity": "moderate",
+        "reporter_contact": "9811122233",
+        "is_simulated": False,
+    }
+    pub_create = client.post("/api/incidents", json=base_payload)
+    assert pub_create.status_code == 201
+    inc_id = pub_create.json()["id"]
+    assert pub_create.json()["reporter_contact"] is None
+
+    # Public GET with no Authorization header omits reporter_contact
+    assert client.get("/api/incidents").status_code == 200
+    pub_detail = client.get(f"/api/incidents/{inc_id}")
+    assert pub_detail.status_code == 200
+    assert pub_detail.json()["reporter_contact"] is None
+
+    # Valid Bearer token exposes masked contact only
+    op_detail = client.get(f"/api/incidents/{inc_id}", headers=operator_headers)
+    assert op_detail.status_code == 200
+    assert op_detail.json()["reporter_contact"] == "******2233"
+
+    # Malformed, empty, or unsupported Authorization headers must fail closed with 401 + WWW-Authenticate: Bearer
+    bad_auth_headers = [
+        {"Authorization": "Basic dGVzdDp0ZXN0"},
+        {"Authorization": "Bearer"},
+        {"Authorization": "Bearer "},
+        {"Authorization": "Token some-non-bearer-token"},
+        {"Authorization": "Bearer malformed.jwt.token"},
+        {"Authorization": ""},
+    ]
+    for headers in bad_auth_headers:
+        list_res = client.get("/api/incidents", headers=headers)
+        assert list_res.status_code == 401
+        assert list_res.headers.get("www-authenticate") == "Bearer"
+
+        detail_res = client.get(f"/api/incidents/{inc_id}", headers=headers)
+        assert detail_res.status_code == 401
+        assert detail_res.headers.get("www-authenticate") == "Bearer"
+
+        create_res = client.post("/api/incidents", headers=headers, json=base_payload)
+        assert create_res.status_code == 401
+        assert create_res.headers.get("www-authenticate") == "Bearer"
+
+    # Expired Bearer token rejected with 401 + WWW-Authenticate: Bearer
+    with db_session_factory() as db:
+        op = db.query(OperatorUserModel).filter(OperatorUserModel.username == "test_operator").first()
+        sess = (
+            db.query(OperatorSessionModel)
+            .filter(OperatorSessionModel.operator_id == op.id)
+            .first()
+        )
+        expired_token, _ = create_access_token(
+            operator=op,
+            session_id=sess.id,
+            expires_delta=timedelta(minutes=-5),
+        )
+    exp_res = client.get("/api/incidents", headers={"Authorization": f"Bearer {expired_token}"})
+    assert exp_res.status_code == 401
+    assert exp_res.headers.get("www-authenticate") == "Bearer"
+
+    # Revoked Bearer token rejected with 401 + WWW-Authenticate: Bearer
+    logout_res = client.post("/api/auth/logout", headers=operator_headers)
+    assert logout_res.status_code == 200
+    rev_res = client.get("/api/incidents", headers=operator_headers)
+    assert rev_res.status_code == 401
+    assert rev_res.headers.get("www-authenticate") == "Bearer"
+
+    # Inactive operator with otherwise valid active session token rejected with 403
+    login_again = client.post(
+        "/api/auth/login",
+        json={"username": "test_operator", "password": "TestOperatorPass!2027"},
+    )
+    assert login_again.status_code == 200
+    fresh_token = login_again.json()["access_token"]
+    with db_session_factory() as db:
+        op = db.query(OperatorUserModel).filter(OperatorUserModel.username == "test_operator").first()
+        op.is_active = False
+        db.commit()
+    inactive_res = client.get(
+        f"/api/incidents/{inc_id}",
+        headers={"Authorization": f"Bearer {fresh_token}"},
+    )
+    assert inactive_res.status_code == 403

@@ -1,16 +1,30 @@
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database.models import DispatchEventModel, DispatchModel, FacilityModel, IncidentModel
 from app.services.facility_service import seed_facilities_if_empty
 
 
-def reset_simulated_demo_data(db: Session, confirm: bool) -> dict:
+def reset_simulated_demo_data(
+    db: Session,
+    confirm: bool,
+    *,
+    demo_reset_enabled: bool | None = None,
+) -> dict:
     """
     Safely remove only confirmed simulated demo records while preserving all genuine records.
+    Requires explicit configuration enablement (ENABLE_DEMO_RESET=true) and confirmation.
     If a dispatch's association to a simulated incident cannot be established safely
     (or its incident has is_simulated=False), the dispatch is preserved.
     """
+    is_enabled = settings.enable_demo_reset if demo_reset_enabled is None else demo_reset_enabled
+    if not is_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo reset endpoint is disabled by server configuration (ENABLE_DEMO_RESET=false).",
+        )
+
     if confirm is not True:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

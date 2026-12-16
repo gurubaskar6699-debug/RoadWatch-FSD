@@ -2,7 +2,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.security import require_role
 from app.database.connection import get_db
+from app.database.models import OperatorUserModel
 from app.services.demo_service import reset_simulated_demo_data
 
 
@@ -27,5 +29,9 @@ class DemoResetResponse(BaseModel):
 
 
 @router.post("/reset", response_model=DemoResetResponse)
-def api_reset_demo_data(payload: DemoResetRequest, db: Session = Depends(get_db)):
+def api_reset_demo_data(
+    payload: DemoResetRequest,
+    db: Session = Depends(get_db),
+    _admin: OperatorUserModel = Depends(require_role("admin")),
+):
     return reset_simulated_demo_data(db=db, confirm=payload.confirm)

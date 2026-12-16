@@ -4,14 +4,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.routes import demo, dispatch, facilities, incidents, triage
-from app.core.config import settings
-from app.database.connection import Base, SessionLocal, engine
+from app.api.routes import auth, demo, dispatch, facilities, incidents, triage
+from app.core.config import resolve_signing_secret, settings
+from app.database.connection import SessionLocal, engine
+from app.database.migrations import ensure_database_schema
 from app.services.facility_service import seed_facilities_if_empty
 
 
 def init_database() -> None:
-    Base.metadata.create_all(bind=engine)
+    resolve_signing_secret(settings)
+    ensure_database_schema(engine)
     with SessionLocal() as db:
         seed_facilities_if_empty(db)
 
@@ -59,6 +61,7 @@ def health_check():
     }
 
 
+app.include_router(auth.router)
 app.include_router(incidents.router)
 app.include_router(triage.router)
 app.include_router(facilities.router)

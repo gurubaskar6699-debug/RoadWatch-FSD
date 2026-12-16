@@ -129,14 +129,26 @@ class IncidentOut(BaseModel):
     people_involved: int
     road_blockage: str
     immediate_hazards: list[str]
-    reporter_contact: str | None
+    reporter_contact: str | None = None
 
     @field_validator("reporter_contact", mode="before")
     @classmethod
     def sanitize_exposed_contact(cls, value: str | None) -> str | None:
         return mask_reporter_contact(value)
+
     priority: str | None
     triage_assessment: dict[str, Any] | None
     status: str
     is_simulated: bool
     created_at: datetime
+
+
+def serialize_incident_for_viewer(incident: Any, *, include_masked_contact: bool) -> IncidentOut:
+    """
+    Serialize an incident while strictly omitting reporter_contact for public callers
+    and returning only masked contact metadata to authenticated operators/admins.
+    """
+    out = IncidentOut.model_validate(incident)
+    if not include_masked_contact:
+        return out.model_copy(update={"reporter_contact": None})
+    return out.model_copy(update={"reporter_contact": mask_reporter_contact(out.reporter_contact)})

@@ -20,7 +20,11 @@ class DispatchCreate(BaseModel):
         ...,
         description="Explicit human operator confirmation is mandatory before initiating dispatch.",
     )
-    confirmed_by: str = Field(default="Human Operator Console", min_length=2, max_length=120)
+    confirmed_by: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Ignored on protected operator routes; attribution is bound server-side from the authenticated operator.",
+    )
     event_note: str | None = Field(default=None, max_length=500)
     is_simulated: bool | None = Field(
         default=None,
@@ -32,11 +36,11 @@ class DispatchCreate(BaseModel):
 
     @field_validator("confirmed_by")
     @classmethod
-    def clean_operator(cls, value: str) -> str:
+    def clean_operator(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("confirmed_by cannot be blank.")
-        return cleaned
+        return cleaned or None
 
 
 class DispatchStageUpdate(BaseModel):
