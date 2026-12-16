@@ -87,6 +87,7 @@ flowchart LR
 ```bash
 git clone https://github.com/gurubaskar6699-debug/RoadWatch-FSD.git
 cd RoadWatch-FSD
+git switch feature/roadsos-emergency-upgrade
 
 # Frontend dependencies
 npm install
