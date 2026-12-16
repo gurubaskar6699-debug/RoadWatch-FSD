@@ -1,5 +1,5 @@
 import React from 'react'
-import { AlertCircle, CheckCircle2, RefreshCw, Scale } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Lock, RefreshCw, Scale } from 'lucide-react'
 
 const PRIORITY_COLORS = {
   CRITICAL: { bg: 'rgba(239, 68, 68, 0.15)', text: '#EF4444', border: 'rgba(239, 68, 68, 0.4)' },
@@ -13,6 +13,7 @@ export default function TriageResult({
   onRecalculate,
   loading = false,
   sourceLabel = 'Rule-Based Priority Engine',
+  canOperate = false,
 }) {
   if (!triage) {
     return (
@@ -64,16 +65,28 @@ export default function TriageResult({
         </div>
 
         {onRecalculate && (
-          <button
-            type="button"
-            onClick={onRecalculate}
-            disabled={loading}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer hover:bg-white/5 disabled:opacity-50"
-            style={{ borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
-          >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            Re-run Triage
-          </button>
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={onRecalculate}
+              disabled={loading || !canOperate}
+              title={!canOperate ? 'Operator sign-in required to run authenticated triage' : undefined}
+              className="px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+            >
+              {canOperate ? (
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              ) : (
+                <Lock size={13} />
+              )}
+              {canOperate ? 'Re-run Triage' : 'Re-run Triage (Sign-In Required)'}
+            </button>
+            {!canOperate && (
+              <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                Showing stored intake triage. Sign in as an operator to run authenticated re-triage.
+              </span>
+            )}
+          </div>
         )}
       </div>
 

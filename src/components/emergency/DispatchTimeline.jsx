@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { ArrowRight, CheckCircle2, Clock, ShieldCheck, Siren, UserCheck } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Clock, Lock, ShieldCheck, Siren, UserCheck } from 'lucide-react'
 
 const DEFAULT_STAGES = [
   'SOS Triggered',
@@ -18,12 +18,14 @@ export default function DispatchTimeline({
   selectedFacility,
   routeEstimate,
   loading = false,
+  canOperate = false,
+  operatorIdentity = null,
+  authError = null,
   onCreateDispatch,
   onAdvanceStage,
   stages = DEFAULT_STAGES,
 }) {
   const [humanConfirmed, setHumanConfirmed] = useState(false)
-  const [confirmedBy, setConfirmedBy] = useState('Human Operator Console')
   const [noteInput, setNoteInput] = useState('')
 
   const currentStageIndex = dispatch
@@ -38,12 +40,11 @@ export default function DispatchTimeline({
 
   const handleConfirmDispatch = async (e) => {
     e.preventDefault()
-    if (!selectedIncident?.id || !humanConfirmed) return
+    if (!canOperate || !selectedIncident?.id || !humanConfirmed) return
     const res = await onCreateDispatch({
       incident_id: selectedIncident.id,
       facility_id: selectedFacility?.id || null,
       human_confirmed: humanConfirmed,
-      confirmed_by: confirmedBy.trim() || 'Human Operator Console',
       event_note: noteInput.trim() || null,
       is_simulated: isSimulatedIncident,
       estimated_distance_km: routeEstimate?.road_distance_km ?? null,
@@ -57,7 +58,7 @@ export default function DispatchTimeline({
   }
 
   const handleAdvance = async () => {
-    if (!dispatch?.id || isResolved) return
+    if (!canOperate || !dispatch?.id || isResolved) return
     const res = await onAdvanceStage(dispatch.id, {
       event_note: noteInput.trim() || null,
     })
@@ -103,9 +104,37 @@ export default function DispatchTimeline({
         )}
       </div>
 
+      {authError && (
+        <div
+          role="alert"
+          className="px-3.5 py-2.5 rounded-xl border text-xs flex items-center gap-2"
+          style={{
+            background: 'rgba(239, 68, 68, 0.1)',
+            borderColor: 'rgba(239, 68, 68, 0.35)',
+            color: '#EF4444',
+          }}
+        >
+          <AlertCircle size={14} className="flex-shrink-0" />
+          <span>{authError}</span>
+        </div>
+      )}
+
       {!selectedIncident ? (
         <div className="text-xs py-4" style={{ color: 'var(--text-secondary)' }}>
           Create or select a backend-persisted incident first to initiate human-confirmed dispatch tracking.
+        </div>
+      ) : !canOperate && !dispatch ? (
+        <div
+          className="p-4 rounded-2xl border flex items-start gap-3 text-xs"
+          style={{ background: 'var(--elevated-surface)', borderColor: 'rgba(255, 122, 26, 0.3)', color: 'var(--text-primary)' }}
+        >
+          <Lock size={16} className="text-amber-500 mt-0.5 flex-shrink-0" />
+          <div>
+            <div className="font-bold">Operator Sign-In Required for Dispatch Coordination</div>
+            <p className="mt-1" style={{ color: 'var(--text-secondary)' }}>
+              Sign in above using your authorized RoadSOS operator credentials to confirm and initiate dispatch or inspect persistent audit logs for {selectedIncident.id}.
+            </p>
+          </div>
         </div>
       ) : !dispatch ? (
         <form
@@ -121,16 +150,14 @@ export default function DispatchTimeline({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Operator / Console Identifier *
+                Authenticated Operator (Server-Attributed)
               </label>
-              <input
-                type="text"
-                value={confirmedBy}
-                onChange={(e) => setConfirmedBy(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl border outline-none"
+              <div
+                className="w-full px-3 py-2 rounded-xl border font-semibold"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
-              />
+              >
+                {operatorIdentity || 'Authenticated Operator'}
+              </div>
             </div>
             <div>
               <label className="block font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
@@ -239,12 +266,17 @@ export default function DispatchTimeline({
               <button
                 type="button"
                 onClick={handleAdvance}
-                disabled={loading}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                disabled={loading || !canOperate}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: 'linear-gradient(135deg, #2563EB, #FF7A1A)' }}
               >
-                {loading ? 'Updating...' : `Advance to ${nextStage}`}
-                <ArrowRight size={14} />
+                {!canOperate ? <Lock size={14} /> : null}
+                {loading
+                  ? 'Updating...'
+                  : canOperate
+                  ? `Advance to ${nextStage}`
+                  : `Sign In to Advance (${nextStage})`}
+                {canOperate && <ArrowRight size={14} />}
               </button>
             </div>
           ) : (

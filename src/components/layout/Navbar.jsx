@@ -2,9 +2,10 @@ import React, { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useTheme } from '../../context/ThemeContext'
+import { useAuth } from '../../context/AuthContext'
 import { useScrollPosition } from '../../hooks/useAnimations'
 import {
-  LayoutDashboard, Map, Wallet, Sun, Moon, Menu, X, Shield, Bot, ClipboardList, AlertOctagon
+  LayoutDashboard, Map, Wallet, Sun, Moon, Menu, X, Shield, Bot, ClipboardList, AlertOctagon, LogOut, UserCheck
 } from 'lucide-react'
 
 const navItems = [
@@ -18,6 +19,7 @@ const navItems = [
 
 export default function Navbar() {
   const { isDark, toggleTheme } = useTheme()
+  const { operator, isAuthenticated, isAdmin, logout } = useAuth()
   const scrollY = useScrollPosition()
   const [mobileOpen, setMobileOpen] = useState(false)
   const isScrolled = scrollY > 20
@@ -103,6 +105,38 @@ export default function Navbar() {
 
             {/* Right Actions */}
             <div className="flex items-center gap-2">
+              {isAuthenticated && operator && (
+                <div
+                  className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
+                  style={{
+                    background: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.1)',
+                    borderColor: 'rgba(16, 185, 129, 0.25)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className="font-semibold max-w-[110px] truncate">{operator.username}</span>
+                  <span
+                    className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full"
+                    style={{
+                      background: isAdmin ? 'rgba(255, 122, 26, 0.18)' : 'rgba(59, 130, 246, 0.16)',
+                      color: isAdmin ? '#FF7A1A' : '#3B82F6',
+                    }}
+                  >
+                    {operator.role}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={logout}
+                    aria-label="Sign out operator"
+                    title="Sign out"
+                    className="p-1 rounded-lg text-secondary hover:text-primary cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Theme Toggle */}
               <motion.button
                 whileHover={{ scale: 1.05 }}

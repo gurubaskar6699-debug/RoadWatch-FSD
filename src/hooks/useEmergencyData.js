@@ -3,6 +3,8 @@ import { ApiError, FRIENDLY_OFFLINE_MESSAGE, checkBackendHealth } from '../api/c
 import * as incidentsApi from '../api/incidents'
 import * as facilitiesApi from '../api/facilities'
 import * as dispatchApi from '../api/dispatch'
+import { useAuth } from '../context/AuthContext'
+import { classifyAuthError } from '../context/authSession'
 import {
   applyDispatchTransition,
   applyIncidentStatusFromDispatch,
@@ -18,6 +20,7 @@ import {
  * Never silently masks backend failures as backend successes.
  */
 export function useEmergencyData() {
+  const { isAuthenticated, isAdmin, isLoading: authLoading } = useAuth()
   const [backendStatus, setBackendStatus] = useState('checking')
   const [healthInfo, setHealthInfo] = useState(null)
   const [backendError, setBackendError] = useState(null)
@@ -55,33 +58,64 @@ export function useEmergencyData() {
     try {
       const health = await checkBackendHealth()
       setHealthInfo(health)
+
+      const incList = await incidentsApi.listIncidents()
+      const safeIncidents = sanitizeEntityList(incList)
+      setIncidents(safeIncidents)
       setBackendStatus('connected')
       setBackendError(null)
 
-      const [incList, dispList] = await Promise.all([
-        incidentsApi.listIncidents(),
-        dispatchApi.listDispatches(),
-      ])
-      const safeIncidents = sanitizeEntityList(incList)
-      const safeDispatches = sanitizeEntityList(dispList)
-      setIncidents(safeIncidents)
-      setDispatches(safeDispatches)
-      return { ok: true, incidents: safeIncidents, dispatches: safeDispatches }
+      if (!isAuthenticated) {
+        setDispatches([])
+        setDispatchHistory([])
+        return { ok: true, incidents: safeIncidents, dispatches: [] }
+      }
+
+      try {
+        const dispList = await dispatchApi.listDispatches()
+        const safeDispatches = sanitizeEntityList(dispList)
+        setDispatches(safeDispatches)
+        return { ok: true, incidents: safeIncidents, dispatches: safeDispatches }
+      } catch (dispError) {
+        if (dispError?.isNetworkError) {
+          setBackendStatus('offline')
+          setBackendError(dispError.message || FRIENDLY_OFFLINE_MESSAGE)
+          return { ok: false, error: dispError.message, isNetworkError: true }
+        }
+        const classified = classifyAuthError(dispError)
+        setDispatches([])
+        setDispatchHistory([])
+        setBackendError(classified.message)
+        return {
+          ok: false,
+          incidents: safeIncidents,
+          dispatches: [],
+          error: classified.message,
+          status: dispError?.status || 0,
+          isNetworkError: false,
+        }
+      }
     } catch (error) {
       const message =
         error instanceof ApiError ? error.message : FRIENDLY_OFFLINE_MESSAGE
-      setBackendStatus('offline')
-      setHealthInfo(null)
+      const isNetwork = Boolean(error?.isNetworkError) || !(error instanceof ApiError)
+      if (isNetwork) {
+        setBackendStatus('offline')
+        setHealthInfo(null)
+      } else {
+        setBackendStatus('connected')
+      }
       setBackendError(message)
-      return { ok: false, error: message, isNetworkError: Boolean(error?.isNetworkError) }
+      return { ok: false, error: message, status: error?.status || 0, isNetworkError: isNetwork }
     } finally {
       setFlag('sync', false)
     }
-  }, [])
+  }, [isAuthenticated])
 
   useEffect(() => {
+    if (authLoading) return
     syncBackend()
-  }, [syncBackend])
+  }, [authLoading, syncBackend])
 
   const lookupIncidentById = useCallback(async (incidentId) => {
     if (!incidentId && incidentId !== 0) {
@@ -122,6 +156,17 @@ export function useEmergencyData() {
   }, [])
 
   const resetDemoRecords = useCallback(async () => {
+    if (!isAuthenticated) {
+      const msg = 'Operator authentication is required to reset backend demo records.'
+      setBackendError(msg)
+      return { ok: false, status: 401, error: msg, isNetworkError: false }
+    }
+    if (!isAdmin) {
+      const msg = 'Insufficient permissions: administrator role is required to reset backend demo records.'
+      setBackendError(msg)
+      return { ok: false, status: 403, error: msg, isNetworkError: false }
+    }
+
     setFlag('demoReset', true)
     setBackendError(null)
     try {
@@ -147,16 +192,22 @@ export function useEmergencyData() {
       setBackendStatus('connected')
       return { ok: true, summary }
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Backend demo reset failed.'
+      const classified = classifyAuthError(error)
+      const message = error instanceof ApiError ? classified.message : 'Backend demo reset failed.'
       if (error?.isNetworkError) {
         setBackendStatus('offline')
       }
       setBackendError(message)
-      return { ok: false, error: message, isNetworkError: Boolean(error?.isNetworkError) }
+      return {
+        ok: false,
+        error: message,
+        status: error?.status || 0,
+        isNetworkError: Boolean(error?.isNetworkError),
+      }
     } finally {
       setFlag('demoReset', false)
     }
-  }, [])
+  }, [isAuthenticated, isAdmin])
 
   const submitBackendIncident = useCallback(async (payload) => {
     setFlag('incidentSubmit', true)
@@ -193,32 +244,49 @@ export function useEmergencyData() {
     }
   }, [])
 
-  const assessIncidentPriority = useCallback(async (incidentId) => {
-    if (!incidentId) return { ok: false, error: 'Incident ID is required for triage.' }
-    setFlag('triage', true)
-    setBackendError(null)
-    try {
-      const result = await incidentsApi.runTriage(incidentId)
-      if (!result || !result.priority_level) {
-        throw new ApiError('Backend returned an invalid triage response.')
+  const assessIncidentPriority = useCallback(
+    async (incidentId) => {
+      if (!incidentId) return { ok: false, error: 'Incident ID is required for triage.' }
+      if (!isAuthenticated) {
+        const msg = 'Operator sign-in is required to run or recalculate triage.'
+        setBackendError(msg)
+        return { ok: false, status: 401, error: msg, isNetworkError: false }
       }
-      setTriageByIncidentId((prev) => ({ ...prev, [incidentId]: result }))
-      setIncidents((prev) =>
-        sanitizeEntityList(prev).map((item) =>
-          item.id === incidentId
-            ? { ...item, priority: result.priority_level, triage_assessment: result }
-            : item
+      setFlag('triage', true)
+      setBackendError(null)
+      try {
+        const result = await incidentsApi.runTriage(incidentId)
+        if (!result || !result.priority_level) {
+          throw new ApiError('Backend returned an invalid triage response.')
+        }
+        setTriageByIncidentId((prev) => ({ ...prev, [incidentId]: result }))
+        setIncidents((prev) =>
+          sanitizeEntityList(prev).map((item) =>
+            item.id === incidentId
+              ? { ...item, priority: result.priority_level, triage_assessment: result }
+              : item
+          )
         )
-      )
-      return { ok: true, triage: result }
-    } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Triage assessment failed.'
-      setBackendError(message)
-      return { ok: false, error: message }
-    } finally {
-      setFlag('triage', false)
-    }
-  }, [])
+        return { ok: true, triage: result }
+      } catch (error) {
+        const message =
+          error instanceof ApiError ? classifyAuthError(error).message : 'Triage assessment failed.'
+        if (error?.isNetworkError) {
+          setBackendStatus('offline')
+        }
+        setBackendError(message)
+        return {
+          ok: false,
+          error: message,
+          status: error?.status || 0,
+          isNetworkError: Boolean(error?.isNetworkError),
+        }
+      } finally {
+        setFlag('triage', false)
+      }
+    },
+    [isAuthenticated]
+  )
 
   const fetchNearbyFacilities = useCallback(async (lat, lng, facilityType = null) => {
     if (lat == null || lng == null) {
@@ -262,72 +330,131 @@ export function useEmergencyData() {
     }
   }, [])
 
-  const createBackendDispatch = useCallback(async (payload) => {
-    setFlag('dispatchCreate', true)
-    setBackendError(null)
-    try {
-      const created = await dispatchApi.createDispatch(payload)
-      if (!created || created.id == null) {
-        throw new ApiError('Backend returned an invalid dispatch payload.')
+  const createBackendDispatch = useCallback(
+    async (payload) => {
+      if (!isAuthenticated) {
+        const msg = 'Operator sign-in is required to initiate a backend dispatch.'
+        setBackendError(msg)
+        return { ok: false, status: 401, error: msg, isNetworkError: false }
       }
-      setDispatches((prev) => [
-        created,
-        ...sanitizeEntityList(prev).filter((d) => d.id !== created.id),
-      ])
-      setDispatchHistory(Array.isArray(created.events) ? created.events : [])
-      setIncidents((prev) => applyIncidentStatusFromDispatch(prev, created))
-      return { ok: true, dispatch: created }
-    } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Failed to create dispatch.'
-      setBackendError(message)
-      return { ok: false, error: message, status: error?.status || 0 }
-    } finally {
-      setFlag('dispatchCreate', false)
-    }
-  }, [])
-
-  const advanceBackendDispatch = useCallback(async (dispatchId, payload = {}) => {
-    if (!dispatchId) {
-      return { ok: false, error: 'Dispatch ID is required to advance stage.' }
-    }
-    setFlag('dispatchAdvance', true)
-    setBackendError(null)
-    try {
-      const updated = await dispatchApi.advanceDispatchStage(dispatchId, payload)
-      if (!updated || updated.id == null) {
-        throw new ApiError('Backend returned an invalid dispatch update payload.')
+      setFlag('dispatchCreate', true)
+      setBackendError(null)
+      try {
+        const created = await dispatchApi.createDispatch(payload)
+        if (!created || created.id == null) {
+          throw new ApiError('Backend returned an invalid dispatch payload.')
+        }
+        setDispatches((prev) => [
+          created,
+          ...sanitizeEntityList(prev).filter((d) => d.id !== created.id),
+        ])
+        setDispatchHistory(Array.isArray(created.events) ? created.events : [])
+        setIncidents((prev) => applyIncidentStatusFromDispatch(prev, created))
+        return { ok: true, dispatch: created }
+      } catch (error) {
+        const message =
+          error instanceof ApiError ? classifyAuthError(error).message : 'Failed to create dispatch.'
+        if (error?.isNetworkError) {
+          setBackendStatus('offline')
+        }
+        setBackendError(message)
+        return {
+          ok: false,
+          error: message,
+          status: error?.status || 0,
+          isNetworkError: Boolean(error?.isNetworkError),
+        }
+      } finally {
+        setFlag('dispatchCreate', false)
       }
-      setDispatches((prev) => applyDispatchTransition(prev, updated))
-      setDispatchHistory(Array.isArray(updated.events) ? updated.events : [])
-      setIncidents((prev) => applyIncidentStatusFromDispatch(prev, updated))
-      return { ok: true, dispatch: updated }
-    } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Failed to advance dispatch stage.'
-      setBackendError(message)
-      return { ok: false, error: message }
-    } finally {
-      setFlag('dispatchAdvance', false)
-    }
-  }, [])
+    },
+    [isAuthenticated]
+  )
 
-  const loadDispatchHistory = useCallback(async (dispatchId) => {
-    if (!dispatchId) {
-      setDispatchHistory([])
-      return { ok: true, events: [] }
-    }
-    setFlag('history', true)
-    try {
-      const events = await dispatchApi.getDispatchHistory(dispatchId)
-      setDispatchHistory(Array.isArray(events) ? events : [])
-      return { ok: true, events }
-    } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Unable to load dispatch history.'
-      setBackendError(message)
-      return { ok: false, error: message }
-    } finally {
-      setFlag('history', false)
-    }
-  }, [])
+  const advanceBackendDispatch = useCallback(
+    async (dispatchId, payload = {}) => {
+      if (!dispatchId) {
+        return { ok: false, error: 'Dispatch ID is required to advance stage.' }
+      }
+      if (!isAuthenticated) {
+        const msg = 'Operator sign-in is required to advance dispatch stages.'
+        setBackendError(msg)
+        return { ok: false, status: 401, error: msg, isNetworkError: false }
+      }
+      setFlag('dispatchAdvance', true)
+      setBackendError(null)
+      try {
+        const updated = await dispatchApi.advanceDispatchStage(dispatchId, payload)
+        if (!updated || updated.id == null) {
+          throw new ApiError('Backend returned an invalid dispatch update payload.')
+        }
+        setDispatches((prev) => applyDispatchTransition(prev, updated))
+        setDispatchHistory(Array.isArray(updated.events) ? updated.events : [])
+        setIncidents((prev) => applyIncidentStatusFromDispatch(prev, updated))
+        return { ok: true, dispatch: updated }
+      } catch (error) {
+        const message =
+          error instanceof ApiError
+            ? classifyAuthError(error).message
+            : 'Failed to advance dispatch stage.'
+        if (error?.isNetworkError) {
+          setBackendStatus('offline')
+        }
+        setBackendError(message)
+        return {
+          ok: false,
+          error: message,
+          status: error?.status || 0,
+          isNetworkError: Boolean(error?.isNetworkError),
+        }
+      } finally {
+        setFlag('dispatchAdvance', false)
+      }
+    },
+    [isAuthenticated]
+  )
+
+  const loadDispatchHistory = useCallback(
+    async (dispatchId) => {
+      if (!dispatchId) {
+        setDispatchHistory([])
+        return { ok: true, events: [] }
+      }
+      if (!isAuthenticated) {
+        setDispatchHistory([])
+        return {
+          ok: false,
+          status: 401,
+          events: [],
+          error: 'Operator sign-in is required to view dispatch audit history.',
+        }
+      }
+      setFlag('history', true)
+      try {
+        const events = await dispatchApi.getDispatchHistory(dispatchId)
+        setDispatchHistory(Array.isArray(events) ? events : [])
+        return { ok: true, events }
+      } catch (error) {
+        const message =
+          error instanceof ApiError
+            ? classifyAuthError(error).message
+            : 'Unable to load dispatch history.'
+        if (error?.isNetworkError) {
+          setBackendStatus('offline')
+        }
+        setBackendError(message)
+        return {
+          ok: false,
+          error: message,
+          status: error?.status || 0,
+          isNetworkError: Boolean(error?.isNetworkError),
+        }
+      } finally {
+        setFlag('history', false)
+      }
+    },
+    [isAuthenticated]
+  )
 
   const selectedIncident = resolveSelectedIncident(incidents, selectedIncidentId)
   const activeDispatchForSelected = resolveActiveDispatch(dispatches, selectedIncident)
