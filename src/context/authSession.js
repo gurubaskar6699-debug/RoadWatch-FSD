@@ -166,4 +166,3 @@ export function getRoadSosPermissions({ isAuthenticated, isAdmin, operator } = {
       : null,
   }
 }
-

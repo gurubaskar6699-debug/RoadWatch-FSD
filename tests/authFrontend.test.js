@@ -567,5 +567,3 @@ test('Stage 4: RoadSOS role permissions and UI components enforce auth boundarie
   assert.match(navbarSrc, /useAuth\(\)/)
   assert.match(navbarSrc, /Sign out operator/)
 })
-
-
