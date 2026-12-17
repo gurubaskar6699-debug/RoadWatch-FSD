@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - main
-      - feature/phase-3-ci
+      - feature/roadsos-emergency-upgrade
   pull_request:
     branches:
       - main
+      - feature/roadsos-emergency-upgrade
 
 permissions:
   contents: read
@@ -39,3 +40,24 @@ jobs:
 
       - name: Build for production
         run: npm run build
+
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run backend tests
+        run: python -m pytest -v backend/tests

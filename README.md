@@ -1,6 +1,6 @@
 # RoadWatch-FSD — RoadSOS: Intelligent Accident-to-Care Coordination Platform
 
-**IIT Madras Road Safety Innovation Challenge & Hackathon 2027**
+**IIT Madras Road Safety Innovation Challenge & Hackathon 2027** — *Theme: Emergency Care that Saves Crash Victims* | **Team:** RoadPulse (Solo: Guru Basker, Amrita Vishwa Vidyapeetham, Coimbatore)
 
 RoadWatch-FSD is a full-stack road safety monitoring and **Accident-to-Care Coordination** prototype built with **React 19 + Vite + Tailwind CSS** and **Python FastAPI + SQLAlchemy + SQLite**, integrating **OpenStreetMap / OSRM** road-routing estimates and role-based **Operator & Command Authentication**.
 
@@ -55,6 +55,34 @@ flowchart LR
 - **Frontend:** React 19, Vite 8, Tailwind CSS 4, React Router 7, Framer Motion, Recharts, Leaflet + OpenStreetMap
 - **Backend:** Python, FastAPI, SQLAlchemy 2, SQLite (PostgreSQL-ready connection helper), Pydantic Settings, PyJWT (`HS256`), `pwdlib` (`Argon2id`), `httpx`
 - **Automated Testing & CI:** Node.js built-in test runner (`node --test`), Pytest (`backend/tests/`), GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
+
+### Project Directory Structure
+
+```text
+RoadWatch-FSD/
+├── .github/workflows/ci.yml       # GitHub Actions CI workflow
+├── backend/
+│   ├── app/
+│   │   ├── api/routes/            # auth, incidents, triage, facilities, dispatch, demo
+│   │   ├── core/                  # config, security (JWT/Argon2id), rate_limit
+│   │   ├── database/              # SQLAlchemy models, connection, migrations
+│   │   ├── schemas/               # Pydantic v2 request/response contracts
+│   │   ├── seed/facilities.json   # 8 seeded Bengaluru sample facilities
+│   │   └── services/              # triage_service, routing_service, dispatch_service, demo_service
+│   ├── tests/                     # Pytest suite (31 tests)
+│   ├── .env.example
+│   └── requirements.txt
+├── src/
+│   ├── api/                       # Centralized fetch client & API modules
+│   ├── components/                # Emergency workflow, auth, dashboard, map UI
+│   ├── context/                   # AuthContext, RoadWatchContext, pure domain logic
+│   ├── hooks/useEmergencyData.js  # Backend/offline state synchronization
+│   └── pages/                     # Dashboard, LiveRoadMap, MyReports, Budget, RoadWatchAI, RoadSoS
+├── tests/                         # Node.js test suite (30 tests)
+├── .env.example
+├── package.json
+└── README.md
+```
 
 ---
 
@@ -187,6 +215,11 @@ npm run build
 python -m pytest -v backend/tests
 ```
 
+**Latest Verified Results (on `feature/roadsos-emergency-upgrade`):**
+- **Frontend (`npm test`):** `30 / 30` tests passed (`8` suites, `0` failed).
+- **Frontend Production Build (`npm run build`):** Passed (`2,758` modules transformed; `dist/` generated).
+- **Backend (`python -m pytest -v backend/tests`):** `31 / 31` tests passed.
+
 ---
 
 ## 7. Security & Privacy Architecture
@@ -214,3 +247,18 @@ python -m pytest -v backend/tests
 1. **Verified Hospital & EMS Feeds:** Integrate authenticated state/district hospital capacity APIs and CAD/ambulance AVL telemetry.
 2. **Distributed Auth & Rate Limiting:** Move `LoginRateLimiter` to Redis, add trusted-proxy IP extraction, and optionally adopt `HttpOnly` cookie + CSRF session transport.
 3. **Database & Observability:** Deploy behind PostgreSQL, structured JSON audit logging, and automated secret rotation.
+
+---
+
+## 9. Demo Video, Team Information & References
+
+- **Demo Video:** *[Placeholder — link to be added after final 2-minute walkthrough recording (`RoadSOS_Final_Demo.mp4`)]*
+- **Team:** Team RoadPulse (Solo Participant)
+- **Participant:** Guru Basker
+- **Institution:** Amrita Vishwa Vidyapeetham, Coimbatore
+- **Hackathon:** IIT Madras Road Safety Innovation Challenge & Hackathon 2027 (Theme: *Emergency Care that Saves Crash Victims*)
+
+### References
+1. Ministry of Road Transport and Highways (MoRTH), *Road Accidents in India 2024* — [Official PDF](https://morth.gov.in/backend/documents/uploaded/Road%20Accidents%20in%20India%20-%202024.pdf)
+2. World Health Organization (WHO), *Road traffic injuries* fact sheet
+3. Press Information Bureau (PIB), *PM RAHAT* announcement (14 February 2026)
